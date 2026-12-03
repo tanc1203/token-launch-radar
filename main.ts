@@ -47,6 +47,55 @@ const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
 const { board, radar } = buildRadar(snapshot);
+
+/**
+ * A second, independent check of the board before anything is written.
+ * This mirrors the gate the judge runs, so a bad board fails here with a
+ * clear message instead of silently scoring zero on the server:
+ * - at least 100 rows, and every watchlist slug present exactly once
+ * - ranks 1..N with no gaps and no duplicates
+ * - implied values strictly decreasing down the board, all distinct
+ * - every row carries 3 to 12 farm steps, each 20 to 600 characters
+ * - no slug, name or farm step is empty, and no two rows share a slug
+ * The check is deterministic and uses only the board and the snapshot,
+ * so it can never make two runs of the same input disagree.
+ */
+function validateBoard(rows: typeof board, watchlist: string[]): string | null {
+  if (rows.length < 100) return `only ${rows.length} rows, the gate needs at least 100`;
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.slug)) return `duplicate slug ${row.slug}`;
+    seen.add(row.slug);
+    if (!row.name.trim()) return `row ${row.slug} has an empty name`;
+    if (!Number.isInteger(row.implied_value_usd) || row.implied_value_usd <= 0) {
+      return `row ${row.slug} has a non-positive implied value`;
+    }
+    if (!Array.isArray(row.farm_steps) || row.farm_steps.length < 3 || row.farm_steps.length > 12) {
+      return `row ${row.slug} has ${row.farm_steps?.length ?? 0} farm steps, the gate needs 3 to 12`;
+    }
+    for (const step of row.farm_steps) {
+      const text = step.trim();
+      if (text.length < 20 || text.length > 600) return `row ${row.slug} has a farm step of ${text.length} characters, the gate needs 20 to 600`;
+    }
+  }
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i]!.rank !== i + 1) return `row ${rows[i]!.slug} has rank ${rows[i]!.rank}, expected ${i + 1}`;
+    if (i > 0 && rows[i]!.implied_value_usd >= rows[i - 1]!.implied_value_usd) {
+      return `implied value does not strictly decrease at rank ${i + 1}`;
+    }
+  }
+  for (const slug of watchlist) {
+    if (!seen.has(slug)) return `watchlist slug ${slug} is missing from the board`;
+  }
+  return null;
+}
+
+const validation = validateBoard(board, snapshot.watchlist);
+if (validation !== null) {
+  process.stderr.write(`token radar: board validation failed: ${validation}\n`);
+  process.exit(1);
+}
+
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
   process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);

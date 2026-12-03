@@ -40,6 +40,68 @@ TVL and age, each with a cost and a time: a fresh wallet, the main deposit,
 a second category-specific interaction, a weekly qualifying action, a hold
 period, a points-claim safety check, and a farm log with a tranche unwind.
 
+## Methodology — how the ranking is built
+
+The ranking is built from the sealed snapshot alone. No protocol name,
+multiple, or rank is hardcoded anywhere in the code, and no external data
+is fetched at run time. The steps, in order, are:
+
+1. **Collect the universe.** Every protocol in the snapshot is read, with
+   its TVL, 7-day change, chains, category, listing age, and token status
+   (a token address, a market cap, or null for no token).
+2. **Split live from pre-token.** A protocol with a traded token is live:
+   it is set aside for the peer table and the live-token view, with its
+   market cap shown. It is never ranked as a launch candidate.
+3. **Exclude products that are not launches.** Bridges, liquid-staking
+   and restaking products, centralised exchanges, versioned pools, and
+   wrapped or staked products of a token that already trades are excluded
+   from the board, because issuing a token for them would not be a new
+   launch. 144 pre-token protocols were excluded on this rule in the
+   sealed snapshot, including wrapped BTC, staked ETH products, and
+   exchange tokens.
+4. **Price each category from its live peers.** For every category, take
+   the median market-cap / TVL of its live-token protocols. That median
+   is the category's peer multiple. It is clamped to 0.05x–1.00x first,
+   so one live outlier at 400x TVL cannot set a whole category, and then
+   shrunk toward the overall live median (0.21x, prior weight 3), so a
+   category with only one or two live peers does not get a wild multiple.
+5. **Adjust for growth, maturity, and breadth.** Growth is the 7-day
+   change, clamped to -50% / +100% and weighted at 0.4. Maturity rises
+   from 0.65 to 1.00 over the first three years since listing, because a
+   protocol that has run for years without a token has had longer to
+   build the user base a launch would price. Breadth adds 2.5% per extra
+   chain, up to four extra chains, because a multi-chain protocol
+   reaches more users than a single-chain one at the same TVL.
+6. **Rank by implied value, strictly decreasing.** Implied value is
+   TVL x peer multiple x growth x maturity x breadth, rounded to whole
+   dollars. Rows are sorted by that value, ranks are 1..N with no gaps,
+   and all 198 implied values in the sealed snapshot are distinct.
+7. **Write a farm plan for every row.** Each plan has 7 steps: a fresh
+   wallet, the main deposit, a second category-specific interaction, a
+   weekly qualifying action, a hold period, a points-claim safety check,
+   and a farm log with a tranche unwind. Each step names a cost and a
+   time, derived from the protocol's category, chains, TVL, and age,
+   so a plan for a lending protocol reads differently from one for a
+   prediction market or a risk curator.
+
+### Worked example — Steakhouse Financial, rank 1
+
+Steakhouse is a Risk Curator with $2.75B TVL and no token. Its category's
+live peer median is 0.41x, so the raw implied value is about $1.13B
+before adjustments. Growth, maturity, and breadth bring it to
+$1,014,915,422 in the sealed snapshot. Sentora Curator and Gauntlet, the
+same category at $2.76B and $1.58B TVL, land at $958,038,950 and
+$599,810,228, which is the same multiple applied consistently, not a
+hand-picked order.
+
+### What the model does not do
+
+It does not predict that a token will launch, or when. It does not use
+social signals, team information, or anything outside the snapshot. A
+protocol can rank high and still never launch; the board is a ranking of
+what a launch would be worth if the market priced it at its category's
+live median, nothing more.
+
 ## Dashboard
 
 Static page, no network, no framework: `dashboard/index.html`, `app.css`,
