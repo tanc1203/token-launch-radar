@@ -1,6 +1,10 @@
 # Token Radar v2
 
-A token launch radar for make.fun's `token-radar-01` bounty. It reads a sealed
+[![make.fun](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/tanc1203/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/tanc1203/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
+
+A token launch radar for make.fun's [`token-radar-01` bounty](https://make.fun/bounty/token-radar-01). It reads a sealed
 DefiLlama snapshot of every protocol, ranks the ones that record no token by
 what a launch would be worth, and shows a dashboard with the board, a detail
 view for every protocol, and a costed farm plan for each one.
