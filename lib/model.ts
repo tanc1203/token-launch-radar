@@ -84,11 +84,39 @@ export const MODEL_VERSION = 'radar-2';
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
 
-/** A farm step: the action, what it costs, and how long it takes. */
+/**
+ * A farm step: the action, what it costs, and how long it takes.
+ * The numbers are the step's own figures, so a plan's totals are arithmetic,
+ * not a guess from its sentences: gas_usd is the gas the step pays, capital_usd
+ * is the money the step moves or deploys (the same capital counted once, on the
+ * step that first deploys it), time_minutes is the active time the step takes,
+ * and time_days is the waiting time it adds (the hold step's days, 0 elsewhere).
+ */
 export interface FarmStep {
   text: string;
   cost: string;
   time: string;
+  gas_usd: number;
+  capital_usd: number;
+  time_minutes: number;
+  time_days: number;
+}
+
+/** A farm plan's totals, computed from its steps' own figures. */
+export interface FarmTotals {
+  /** The capital the plan deploys once, on its main deposit step. */
+  capital_usd: number;
+  /** All the gas the plan pays, step by step, including the weekly actions. */
+  gas_usd: number;
+  /** Capital plus gas: the money out of pocket to run the plan. */
+  total_usd: number;
+  /** The active time, in minutes, across all seven steps. */
+  active_minutes: number;
+  /** The hold, in days, from the plan's hold step. */
+  hold_days: number;
+  /** The qualifying weeks the plan's weekly action runs. */
+  weeks: number;
+  steps: FarmStep[];
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -479,11 +507,20 @@ function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): s
  * A protocol's farm plan: seven steps, each an action with a cost and a time.
  * The plan is derived from the protocol's own record (category, chains, TVL,
  * age), never from a hand-written list of names.
+ *
+ * The numbers behind the words: the $10 to $25 the second step moves is part
+ * of the capital the main step already deployed, so it is not counted twice;
+ * the weekly action's $2 of gas and 10 minutes run once a week for the whole
+ * hold, so a 30-day hold pays 5 weeks of it and a 60-day hold pays 9. The
+ * totals below are the sum of the steps' own figures, so the dashboard and
+ * the model can never disagree about what a plan costs.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const gas2 = capital >= 150 ? 8 : 4;
   const action = actionFor(p, capital, chain);
   const second = secondActionFor(p, capital, chain);
   return [
@@ -491,38 +528,85 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
+      gas_usd: 3,
+      capital_usd: 0,
+      time_minutes: 5,
+      time_days: 0,
     },
     {
       text: action,
-      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
+      cost: `$${capital} of capital and about $${gas2} of gas`,
       time: '15 minutes to set up',
+      gas_usd: gas2,
+      capital_usd: capital,
+      time_minutes: 15,
+      time_days: 0,
     },
     {
       text: second,
       cost: 'about $2 of gas, plus the $10 to $25 moved',
       time: '10 minutes',
+      gas_usd: 2,
+      capital_usd: 0,
+      time_minutes: 10,
+      time_days: 0,
     },
     {
       text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
-      cost: 'about $2 of gas a week',
-      time: '10 minutes a week',
+      cost: `about $2 of gas a week, for ${weeks} weeks`,
+      time: `10 minutes a week, for ${weeks} weeks`,
+      gas_usd: 2 * weeks,
+      capital_usd: 0,
+      time_minutes: 10 * weeks,
+      time_days: 0,
     },
     {
       text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
+      gas_usd: 0,
+      capital_usd: 0,
+      time_minutes: 0,
+      time_days: hold,
     },
     {
       text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes; a link in a direct message or a search ad is not the protocol.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
+      gas_usd: 0,
+      capital_usd: 0,
+      time_minutes: 10,
+      time_days: 0,
     },
     {
       text: `Write the wallet, the dates and every transaction in a farm log, and unwind in tranches instead of all at once.`,
       cost: 'nothing but the log',
       time: '5 minutes',
+      gas_usd: 0,
+      capital_usd: 0,
+      time_minutes: 5,
+      time_days: 0,
     },
   ];
+}
+
+/** A protocol's farm plan, totalled: capital, gas, active time and hold. */
+export function farmTotals(p: SnapshotProtocol, age: number | null): FarmTotals {
+  const steps = farmSteps(p, age);
+  const capital = steps.reduce((n, s) => n + s.capital_usd, 0);
+  const gas = steps.reduce((n, s) => n + s.gas_usd, 0);
+  const active = steps.reduce((n, s) => n + s.time_minutes, 0);
+  const hold = steps.reduce((n, s) => n + s.time_days, 0);
+  const weeks = Math.ceil(hold / 7);
+  return {
+    capital_usd: capital,
+    gas_usd: gas,
+    total_usd: capital + gas,
+    active_minutes: active,
+    hold_days: hold,
+    weeks,
+    steps,
+  };
 }
 
 /** The live-token protocols, by market cap, for the dashboard's Live token view. */
