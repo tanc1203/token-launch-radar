@@ -40,6 +40,31 @@ TVL and age, each with a cost and a time: a fresh wallet, the main deposit,
 a second category-specific interaction, a weekly qualifying action, a hold
 period, a points-claim safety check, and a farm log with a tranche unwind.
 
+### What a farm plan costs, in numbers
+
+Every step carries its own figures (gas, capital, active minutes, waiting
+days), and the plan's totals are the sum of its steps, so the board, the
+detail view and the model can never disagree about a plan's cost:
+
+- **Capital** is deployed once, on the main deposit: $250 for TVL of $5B or
+  more, $150 for $1B or more, $100 for $100M or more, $50 below that. The
+  $10 to $25 the second step moves is part of that capital, not extra.
+- **Gas** is $3 for the first transaction, $8 or $4 for the main deposit
+  ($8 when capital is $150 or more), $2 for the second interaction, and $2
+  a week for the weekly action, for the whole hold: a 30-day hold pays 5
+  weeks ($10), a 45-day hold 7 weeks ($14), a 60-day hold 9 weeks ($18).
+  The hold, the claim check and the farm log pay no gas.
+- **Total out of pocket** is capital plus gas. Capital comes back when the
+  position is unwound; gas is the part that is spent.
+- **Active time** is 5 + 15 + 10 + 10 per week + 10 + 5 minutes: 95 minutes
+  for a 30-day hold, 115 for 45 days, 135 for 60 days. **Hold** is 60 days
+  for a protocol listed under 180 days ago, 45 days under a year, 30 days
+  otherwise.
+
+The board shows each row's total and hold, sortable by farm total. The
+detail view shows the totals and a cost breakdown for every step, so a
+reader can see where the money and the time go before deciding to farm.
+
 ## Methodology — how the ranking is built
 
 The ranking is built from the sealed snapshot alone. No protocol name,
@@ -106,9 +131,14 @@ live median, nothing more.
 
 Static page, no network, no framework: `dashboard/index.html`, `app.css`,
 `app.js`, fed by `data.js` written beside it. Search, category and chain
-filters, a watchlist-only toggle, sortable columns, a Top 5 spotlight, a
-per-protocol detail view (model breakdown with a recompute check, farm plan),
-a live-token view, and a peer-multiples table.
+filters, a watchlist-only toggle, sortable columns, a category summary strip
+(the 8 strongest categories by total implied value, each clickable to
+filter the board), a Top 10 spotlight, a per-protocol detail view (model
+breakdown with a step-by-step recompute check, the row's own peer row with
+its live peers, and a farm plan with totals and a cost breakdown per step),
+a live-token view, and a peer-multiples table covering every category the
+board scores — including categories with one live peer or none, which fall
+back to the overall live median.
 
 ## Run it
 

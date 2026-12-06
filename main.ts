@@ -19,7 +19,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
+import { boardIssue, buildRadar, dataScript, farmTotals, parseSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -57,6 +57,8 @@ const { board, radar } = buildRadar(snapshot);
  * - implied values strictly decreasing down the board, all distinct
  * - every row carries 3 to 12 farm steps, each 20 to 600 characters
  * - no slug, name or farm step is empty, and no two rows share a slug
+ * - every row's farm plan totals agree: capital $50/$100/$150/$250, gas
+ *   above $0, total = capital + gas, active time above 0, hold 30/45/60 days
  * The check is deterministic and uses only the board and the snapshot,
  * so it can never make two runs of the same input disagree.
  */
@@ -77,6 +79,28 @@ function validateBoard(rows: typeof board, watchlist: string[]): string | null {
       const text = step.trim();
       if (text.length < 20 || text.length > 600) return `row ${row.slug} has a farm step of ${text.length} characters, the gate needs 20 to 600`;
     }
+    // The farm totals the dashboard shows must be the plan's own figures:
+    // rebuild the plan from the row's own record and check the sums.
+    const totals = farmTotals(
+      {
+        slug: row.slug,
+        name: row.name,
+        category: row.category,
+        chains: row.chains,
+        tvl_usd: row.tvl_usd,
+        change_7d: row.change_7d,
+        mcap_usd: row.mcap_usd,
+        listed_at: row.listed_at,
+        gecko_id: row.gecko_id,
+        symbol: row.symbol,
+      },
+      row.age_days,
+    );
+    if (![50, 100, 150, 250].includes(totals.capital_usd)) return `row ${row.slug} has farm capital $${totals.capital_usd}`;
+    if (totals.gas_usd <= 0) return `row ${row.slug} has farm gas $${totals.gas_usd}`;
+    if (totals.total_usd !== totals.capital_usd + totals.gas_usd) return `row ${row.slug} farm total does not add up`;
+    if (totals.active_minutes <= 0) return `row ${row.slug} has farm active time ${totals.active_minutes} minutes`;
+    if (![30, 45, 60].includes(totals.hold_days)) return `row ${row.slug} has farm hold ${totals.hold_days} days`;
   }
   for (let i = 0; i < rows.length; i++) {
     if (rows[i]!.rank !== i + 1) return `row ${rows[i]!.slug} has rank ${rows[i]!.rank}, expected ${i + 1}`;
