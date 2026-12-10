@@ -173,12 +173,46 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .detail .equation + .sub { margin-top: var(--step-2); }
 .note { margin-top: var(--step-4); color: var(--muted); font-size: 13px; }
 
+/* How to read this board: three numbered steps, on the page, in plain words. */
+.howto { padding: var(--step-4) 0 var(--step-5); }
+.howto h2 { font-size: 17px; padding-bottom: var(--step-2); }
+.howto-steps { margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-2); color: var(--muted); }
+.howto-steps li { padding-left: var(--step-1); }
+.howto-steps b { color: var(--ink); font-weight: 600; }
+
+/* Top 10 bar chart: pure CSS bars, proportional to rank 1, no library. */
+.chart { padding-bottom: var(--step-5); }
+.chart-rows { display: grid; gap: 6px; margin-top: var(--step-3); }
+.chart-row {
+  display: grid; grid-template-columns: 36px minmax(140px, 220px) minmax(0, 1fr) 110px;
+  align-items: center; gap: var(--step-3); text-align: left;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-control); padding: var(--step-2) var(--step-3);
+}
+.chart-row:hover { border-color: var(--accent); }
+.chart-rank { font-family: var(--font-num); font-size: 12px; color: var(--accent); }
+.chart-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-bar { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.chart-bar i { display: block; height: 100%; background: var(--accent); }
+.chart-row .num { font-family: var(--font-num); font-size: 13px; text-align: right; }
+
+/* Farm summary above the board: median plan, cheapest, most expensive, thin samples. */
+.farm-sum {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel);
+  padding: var(--step-4) var(--step-5); margin-bottom: var(--step-4); display: grid; gap: var(--step-3);
+}
+.farm-sum h2 { font-size: 17px; }
+.farm-facts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-4); border-left: 0; padding-left: 0; }
+
 @media (max-width: 1000px) {
   .shell { padding: var(--step-4); }
   .lede { grid-template-columns: 1fr; gap: var(--step-4); }
   .facts { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: var(--step-4); }
   .spot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .farm-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chart-row { grid-template-columns: 28px minmax(0, 1fr) 90px; }
+  .chart-bar { display: none; }
   .field input { min-width: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {

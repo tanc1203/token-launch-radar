@@ -218,6 +218,87 @@
     );
   }
 
+  // A reader who lands on the board should not have to open the README to
+  // know what a rank means, where a multiple comes from, or what a farm
+  // plan costs. Three short steps, on the page itself, in plain words.
+  function howToRead() {
+    return el('section', { class: 'howto', 'aria-label': 'How to read this board' },
+      el('h2', { text: 'How to read this board' }),
+      el('ol', { class: 'howto-steps' },
+        el('li', null,
+          el('b', { text: 'Rank is implied value. ' }),
+          'If a protocol launched a token today and the market priced it at its category\'s live median multiple of TVL, that token\'s market cap would be the implied value. It is a model, not a promise that a token launches.'
+        ),
+        el('li', null,
+          el('b', { text: 'Peer is the evidence. ' }),
+          'The peer multiple is the median market-cap / TVL of the live-token protocols in the same category. When a category has 0–2 live peers, the multiple is shrunk toward the overall live median — the detail view says so, with the sample size, so a thin sample is visible, not hidden.'
+        ),
+        el('li', null,
+          el('b', { text: 'Farm total is the cost of the plan. ' }),
+          'Capital is deployed once and comes back when the position is unwound; gas is the part that is spent. The board\'s farm column shows the total for every row, and the summary above the board shows the median plan, the cheapest and the most expensive.'
+        )
+      )
+    );
+  }
+
+  // The Top 10 as a bar chart, not only as cards: the same ten rows as the
+  // spotlight, with bars proportional to rank 1, so the gap between rank 1
+  // and rank 10 is visible at a glance. Pure CSS bars, no chart library and
+  // no network: each bar is a div whose width is a percentage of rank 1.
+  function topChart() {
+    var top = DATA.rows.slice(0, 10);
+    var max = top[0].implied_value_usd || 1;
+    return el('section', { class: 'chart', 'aria-label': 'Top 10 by implied value' },
+      el('div', { class: 'cats-head' },
+        el('h2', { text: 'Top 10 by implied value' }),
+        el('span', { class: 'sub', text: 'Bars are proportional to rank 1 — select a bar for its detail view' })
+      ),
+      el('div', { class: 'chart-rows' },
+        top.map(function (r) {
+          return el('button', { type: 'button', class: 'chart-row', onclick: function () { openDetail(r.slug); } },
+            el('span', { class: 'chart-rank', text: '#' + r.rank }),
+            el('span', { class: 'chart-name', text: r.name }),
+            el('span', { class: 'chart-bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
+            el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+          );
+        })
+      )
+    );
+  }
+
+  // What the farm plans cost, across the whole board: the median plan's
+  // total and hold, the cheapest and the most expensive plan (ties broken
+  // by rank, so the named protocol is the best-ranked one at that price),
+  // and how many rows are priced on a thin peer sample. Every figure is
+  // computed from the 198 rows in data.js, never typed in by hand.
+  function farmSummary() {
+    var totals = DATA.rows.map(function (r) {
+      var f = farmTotals(r);
+      return { row: r, total: f.total_usd, hold: f.hold_days, capital: f.capital_usd, gas: f.gas_usd };
+    });
+    function medianNum(values) {
+      var s = values.slice().sort(function (a, b) { return a - b; });
+      var mid = Math.floor(s.length / 2);
+      return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }
+    var medianTotal = medianNum(totals.map(function (t) { return t.total; }));
+    var medianHold = medianNum(totals.map(function (t) { return t.hold; }));
+    var cheapest = totals.slice().sort(function (a, b) { return a.total - b.total || a.row.rank - b.row.rank; })[0];
+    var priciest = totals.slice().sort(function (a, b) { return b.total - a.total || a.row.rank - b.row.rank; })[0];
+    var thin = DATA.rows.filter(function (r) { return r.peer_live_count <= 2; }).length;
+    return el('section', { class: 'farm-sum', 'aria-label': 'What the farm plans cost' },
+      el('h2', { text: 'What the farm plans cost' }),
+      el('div', { class: 'facts farm-facts' },
+        el('div', { class: 'fact' }, el('span', { text: 'Median plan total' }), el('b', { text: '$' + medianTotal })),
+        el('div', { class: 'fact' }, el('span', { text: 'Median hold' }), el('b', { text: medianHold + ' days' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Cheapest plan' }), el('b', { text: '$' + cheapest.total + ' · ' + cheapest.row.name })),
+        el('div', { class: 'fact' }, el('span', { text: 'Most expensive plan' }), el('b', { text: '$' + priciest.total + ' · ' + priciest.row.name })),
+        el('div', { class: 'fact' }, el('span', { text: 'Thin peer sample (0–2 live peers)' }), el('b', { text: thin + ' of ' + DATA.board_size + ' rows' }))
+      ),
+      el('p', { class: 'sub', text: 'Totals are capital plus gas, computed from all ' + DATA.board_size + ' rows on the board. Capital comes back when the position is unwound; gas is the part that is spent. A plan\'s total depends only on the protocol\'s TVL tier and its hold: $69 for the smallest tier on a 30-day hold, $173 for the largest.' })
+    );
+  }
+
   function spotlight() {
     var top = DATA.rows.slice(0, 10);
     return el('section', { class: 'spot', 'aria-label': 'Top 10 by implied value' },
@@ -485,6 +566,23 @@
         el('div', null, el('span', { text: 'Rounded implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       )
     ));
+    // How much the category's own evidence can be trusted. The multiple is
+    // a weighted mix: the category median carries the weight of its live
+    // peer count, the overall live median carries a prior weight of 3, and
+    // the mix is clamped to 0.05x-1.00x. With 0–2 live peers the category's
+    // own median is a thin sample, so the note says so in plain words and
+    // gives the exact weights — a row priced on one peer must not look as
+    // solid as a row priced on fifteen.
+    var thinNote;
+    if (!peerRow) {
+      thinNote = 'No peer row for this category: the multiple used is the overall live median of ' + fmtMult(DATA.overall_peer_multiple) + '.';
+    } else if (peerRow.live_count === 0) {
+      thinNote = 'Thin sample: this category has no live-token protocol, so the model prices it at the overall live median (' + fmtMult(DATA.overall_peer_multiple) + ') rather than inventing a category multiple. Treat this row\'s implied value as the least certain kind on the board.';
+    } else if (peerRow.live_count <= 2) {
+      thinNote = 'Thin sample: only ' + peerRow.live_count + ' live peer' + (peerRow.live_count === 1 ? '' : 's') + ' set this category\'s median (' + fmtMult(peerRow.category_median) + '), so the multiple used (' + fmtMult(peerRow.used_multiple) + ') is shrunk toward the overall live median (' + fmtMult(DATA.overall_peer_multiple) + '): the category median carries a weight of ' + peerRow.live_count + ' against a prior weight of ' + DATA.model.peer_prior_weight + ' on the overall median. Treat this row\'s implied value as less certain than one priced on a deep peer set.';
+    } else {
+      thinNote = 'The multiple above is the median of the ' + peerRow.live_count + ' live protocols below, shrunk toward the overall median (prior weight ' + DATA.model.peer_prior_weight + ') and clamped to 0.05x-1.00x.';
+    }
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Peers: ' + (row.category || 'Other') }),
       peerRow ? el('div', { class: 'equation' },
@@ -493,7 +591,7 @@
         el('div', null, el('span', { text: 'Multiple used (shrunk toward overall)' }), el('b', { class: 'num', text: fmtMult(peerRow.used_multiple) })),
         el('div', null, el('span', { text: 'Overall live median, all categories' }), el('b', { class: 'num', text: fmtMult(DATA.overall_peer_multiple) }))
       ) : el('p', { class: 'sub', text: 'No peer row for this category: the multiple used is the overall live median of ' + fmtMult(DATA.overall_peer_multiple) + '.' }),
-      el('p', { class: 'sub', text: peerRow && peerRow.live_count === 0 ? 'This category has no live-token protocol, so the model prices it at the overall live median rather than inventing a category multiple.' : 'The multiple above is the median of the live protocols below, shrunk toward the overall median and clamped to 0.05x-1.00x.' }),
+      el('p', { class: 'sub', text: thinNote }),
       livePeers.length > 0 ? el('div', { class: 'table-wrap' },
         el('table', { class: 'peer-table' },
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Live peer' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: 'Mcap / TVL' }))),
@@ -538,11 +636,18 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
+    shell.appendChild(howToRead());
     shell.appendChild(categorySummary());
     shell.appendChild(spotlight());
+    shell.appendChild(topChart());
     shell.appendChild(controls());
-    shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
-    if (state.tab === 'pre-token') shell.appendChild(modelPanel());
+    if (state.tab === 'pre-token') {
+      shell.appendChild(farmSummary());
+      shell.appendChild(boardTable());
+      shell.appendChild(modelPanel());
+    } else {
+      shell.appendChild(liveTable());
+    }
     shell.appendChild(el('p', { class: 'note', text: 'Snapshot ' + DATA.as_of + ' from the DefiLlama protocol index. Implied values are this entry\'s own model, not a price and not a prediction that a token will launch. Farming carries smart-contract and market risk; never pay to claim an airdrop.' }));
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
