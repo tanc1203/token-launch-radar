@@ -111,13 +111,20 @@ is fetched at run time. The steps, in order, are:
 
 ### Worked example — Steakhouse Financial, rank 1
 
-Steakhouse is a Risk Curator with $2.75B TVL and no token. Its category's
-live peer median is 0.41x, so the raw implied value is about $1.13B
-before adjustments. Growth, maturity, and breadth bring it to
-$1,014,915,422 in the sealed snapshot. Sentora Curator and Gauntlet, the
-same category at $2.76B and $1.58B TVL, land at $958,038,950 and
-$599,810,228, which is the same multiple applied consistently, not a
-hand-picked order.
+Steakhouse is a Risk Curator with $2.75B TVL and no token. Its category
+has exactly one live peer, whose market-cap / TVL is 2.97x, so the raw
+category median is 2.97x — but the model does not use 2.97x. The median is
+clamped to 1.00x first, then shrunk toward the overall live median (0.21x)
+with a prior weight of 3 against the single peer's weight of 1, giving the
+0.41x multiple actually used. That is the thin-sample rule in action: one
+peer cannot set a category. Growth, maturity, and breadth then bring the
+$1.13B raw figure to $1,014,915,422 in the sealed snapshot. Sentora
+Curator and Gauntlet, the same category at $2.76B and $1.58B TVL, land at
+$958,038,950 and $599,810,228, which is the same multiple applied
+consistently, not a hand-picked order. The detail view shows this for
+every row: the live peer count, the raw category median, the multiple
+used, and a note in plain words whenever the sample is thin (0–2 live
+peers). 102 of the 198 rows are priced on such a thin sample.
 
 ### What the model does not do
 
@@ -133,9 +140,14 @@ Static page, no network, no framework: `dashboard/index.html`, `app.css`,
 `app.js`, fed by `data.js` written beside it. Search, category and chain
 filters, a watchlist-only toggle, sortable columns, a category summary strip
 (the 8 strongest categories by total implied value, each clickable to
-filter the board), a Top 10 spotlight, a per-protocol detail view (model
-breakdown with a step-by-step recompute check, the row's own peer row with
-its live peers, and a farm plan with totals and a cost breakdown per step),
+filter the board), a Top 10 spotlight, a Top 10 bar chart with pure CSS
+bars proportional to rank 1, a "How to read this board" explainer on the
+page itself, a farm-cost summary above the board (median plan total $73
+and median hold 45 days across the 198 rows, cheapest $69, most expensive
+$173, and how many rows sit on a thin peer sample), a per-protocol detail
+view (model breakdown with a step-by-step recompute check, the row's own
+peer row with its live peers and a plain-words note whenever the peer
+sample is thin, and a farm plan with totals and a cost breakdown per step),
 a live-token view, and a peer-multiples table covering every category the
 board scores — including categories with one live peer or none, which fall
 back to the overall live median.
