@@ -65,6 +65,57 @@ The board shows each row's total and hold, sortable by farm total. The
 detail view shows the totals and a cost breakdown for every step, so a
 reader can see where the money and the time go before deciding to farm.
 
+### The evidence range — how sure is each number?
+
+A point estimate hides how much its own inputs disagree, so every row
+also carries an **evidence range**: the implied value priced at the lower
+and the higher of the two estimates the shrinkage mixes — the clamped
+category median and the overall live median (0.21x). The multiple used is
+a weighted mix of exactly those two numbers, so the estimate always sits
+inside its range, and the range's width (high / low) is the model's own
+disagreement, not an added error bar. A category with no live peer has
+only the market estimate, so its range is the market-wide interquartile
+band of live peer ratios (0.05x–1.05x before clamping, 0.05x–1.00x
+after) — the widest on the board, which is the honest answer for no
+category evidence.
+
+In the sealed snapshot the median range is 4.3x wide, but that splits
+sharply by evidence: the 102 thin-sample rows (0–2 live peers) have a
+median width of 4.7x, while the 76 rows priced on 6 or more live peers
+have a median width of 1.6x, and 90 of the 198 rows sit under 2.0x.
+Steakhouse Financial's range is $528,733,491–$2,472,990,794 around its
+$1,014,915,422 estimate — one live peer at 2.97x against a 0.21x market
+median is a genuinely unsettled size, and the board now says so on the
+row itself, not only in the detail view. The board can also be sorted by
+the low end of the range (the cautious ranking) or by the low end per
+farm dollar.
+
+### Farm first — where a budget goes
+
+Ranking alone does not answer "I have $500, where does it go?" The
+**Farm first** shortlist does, by a rule stated on the page and applied
+exactly as stated: rank every row by the **low end of its evidence range
+per farm dollar**, take the best row in each category (so one category's
+thin sample cannot fill the whole budget), and keep taking while the
+plan fits what is left. Budgets of $250 / $500 / $1,000 / $2,000 are one
+click apart, and the totals show capital (which returns on unwind),
+gas (the part spent), active time, and the combined implied value with
+its combined range. Implied value is the launch's market cap, not what a
+farmer receives — the shortlist ranks where a launch would be biggest
+per dollar farmed, sized by the weaker peer estimate.
+
+At the default $500 in the sealed snapshot, the shortlist is Steakhouse
+Financial (Risk Curators, $173), USDD (CDP, $173) and Polymarket
+International (Prediction Market, $119): $465 spent, $400 of it capital
+and $65 gas, 285 active minutes, combined implied value $1,323,005,805
+with a combined range of $753,206,923–$2,989,901,084. Note what the
+cautious rule does: Sentora Curator and Gauntlet, ranks 2 and 3, are
+passed over because they share Steakhouse's category and its single
+live peer, while USDD — 3 live peers, range only 1.3x wide — is taken
+second. At $1,000 the shortlist grows to 7 protocols in 7 categories
+($953 spent, $800 capital, $153 gas, 705 active minutes, combined
+$1,719,100,898, range $947,530,551–$3,528,936,702).
+
 ## Methodology — how the ranking is built
 
 The ranking is built from the sealed snapshot alone. No protocol name,
@@ -108,6 +159,13 @@ is fetched at run time. The steps, in order, are:
    time, derived from the protocol's category, chains, TVL, and age,
    so a plan for a lending protocol reads differently from one for a
    prediction market or a risk curator.
+8. **State the uncertainty, then spend a budget against it.** Each row's
+   evidence range prices it at the lower and higher of the two peer
+   estimates the shrinkage mixes (the market-wide interquartile band
+   when the category has no live peer). The Farm first shortlist ranks
+   by the range's low end per farm dollar, one protocol per category,
+   so a budget is allocated on cautious size and diversification rather
+   than on the point estimate alone.
 
 ### Worked example — Steakhouse Financial, rank 1
 
@@ -137,20 +195,34 @@ live median, nothing more.
 ## Dashboard
 
 Static page, no network, no framework: `dashboard/index.html`, `app.css`,
-`app.js`, fed by `data.js` written beside it. Search, category and chain
-filters, a watchlist-only toggle, sortable columns, a category summary strip
-(the 8 strongest categories by total implied value, each clickable to
-filter the board), a Top 10 spotlight, a Top 10 bar chart with pure CSS
-bars proportional to rank 1, a "How to read this board" explainer on the
-page itself, a farm-cost summary above the board (median plan total $73
-and median hold 45 days across the 198 rows, cheapest $69, most expensive
-$173, and how many rows sit on a thin peer sample), a per-protocol detail
-view (model breakdown with a step-by-step recompute check, the row's own
-peer row with its live peers and a plain-words note whenever the peer
-sample is thin, and a farm plan with totals and a cost breakdown per step),
-a live-token view, and a peer-multiples table covering every category the
-board scores — including categories with one live peer or none, which fall
-back to the overall live median.
+`app.js`, fed by `data.js` written beside it. A "How to read this board"
+explainer, the Farm first budget shortlist ($250–$2,000, ranked by the
+low end of each row's evidence range per farm dollar, one protocol per
+category, with capital / gas / active-time / combined-range totals), a
+category summary strip (the 8 strongest categories by total implied
+value, each clickable to filter the board), a Top 10 spotlight, a Top 10
+bar chart with pure CSS bars proportional to rank 1, search, category
+and chain filters, a watchlist-only toggle, minimum implied value and
+maximum farm cost filters, hide-thin-sample and hide-TVL-falling
+toggles, sorting by implied value, by the cautious low end, or by low
+end per farm dollar, risk badges on every row (thin peer sample, TVL
+falling 10% or more in seven days, listed under 180 days ago, single
+chain — 102, 44, 49 and 113 rows respectively in the sealed snapshot),
+the evidence range under every implied value, a compare tray that sets
+up to three rows side by side with the strongest figure in each row
+marked, a farm-cost summary above the board (median plan total $73 and
+median hold 45 days across the 198 rows, cheapest $69, most expensive
+$173, and how many rows sit on a thin peer sample), a per-protocol
+detail view (model breakdown with a step-by-step recompute check, a
+"How sure is this number?" evidence-range bar on a logarithmic scale
+with the estimate marked, the row's own peer row with its live peers
+and a plain-words note whenever the peer sample is thin, and a farm
+plan with totals and a cost breakdown per step), a live-token view, and
+a peer-multiples table covering every category the board scores —
+including categories with one live peer or none, which fall back to the
+overall live median. Every view is in the URL hash (budget, filters,
+compare set, open protocol), so a shortlist or a comparison can be
+linked to as-is.
 
 ## Run it
 
