@@ -8,7 +8,12 @@
   var DATA = window.RADAR;
   if (!DATA) return;
   var app = document.getElementById('board');
-  var state = { q: '', category: 'all', chain: 'all', wl: false, tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  var state = {
+    q: '', category: 'all', chain: 'all', wl: false, tab: 'pre-token',
+    sort: 'implied', dir: -1, selected: null,
+    budget: 500, minImplied: 0, maxFarm: 0, hideThin: false, hideFalling: false,
+    compare: []
+  };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -139,6 +144,68 @@
     return m === 0 ? h + 'h' : h + 'h ' + m + 'm';
   }
 
+  // The evidence range: how far the implied value moves between the two
+  // estimates the shrinkage mixes. The low end prices the row at the lower
+  // of the category median (clamped to the model's band) and the overall
+  // live median; the high end at the higher of the two. The point estimate
+  // always sits inside, because the multiple used is a weighted mix of
+  // exactly those two numbers. A category with no live peer has only one
+  // estimate, so its range is the market-wide interquartile band instead —
+  // the widest on the board, which is the honest answer for no evidence.
+  // Implied value scales linearly with the multiple, so the range is the
+  // point estimate rescaled by low/used and high/used.
+  function clampMult(n) {
+    return Math.min(DATA.model.peer_high, Math.max(DATA.model.peer_low, n));
+  }
+  function evidenceRange(row) {
+    var peerRow = (DATA.peers || []).filter(function (p) { return p.category === (row.category || 'Other'); })[0] || null;
+    var lowMult, highMult, basis;
+    if (peerRow && peerRow.category_median !== null) {
+      var catMedian = clampMult(peerRow.category_median);
+      lowMult = Math.min(DATA.overall_peer_multiple, catMedian);
+      highMult = Math.max(DATA.overall_peer_multiple, catMedian);
+      basis = 'category median ' + fmtMult(peerRow.category_median) + ' (clamped to ' + fmtMult(catMedian) +
+        ') against the overall live median ' + fmtMult(DATA.overall_peer_multiple);
+    } else {
+      lowMult = clampMult(DATA.overall_peer_p25);
+      highMult = clampMult(DATA.overall_peer_p75);
+      basis = 'no live peer in this category, so the market-wide interquartile band ' +
+        fmtMult(DATA.overall_peer_p25) + '–' + fmtMult(DATA.overall_peer_p75) +
+        ' (clamped to ' + fmtMult(lowMult) + '–' + fmtMult(highMult) + ')';
+    }
+    return {
+      low: Math.round(row.implied_value_usd * lowMult / row.peer_multiple),
+      high: Math.round(row.implied_value_usd * highMult / row.peer_multiple),
+      lowMult: lowMult,
+      highMult: highMult,
+      basis: basis,
+      width: highMult / lowMult
+    };
+  }
+
+  // The cautions a row carries, in the order a farmer should read them.
+  // Each is a fact from the row's own record, with the threshold stated:
+  // a thin peer sample (0–2 live peers) means the multiple is mostly the
+  // market median; TVL down 10% or more in seven days means the base the
+  // model prices is shrinking; under 180 days listed means the protocol
+  // itself is unproven; one chain means one place can break it.
+  function riskBadges(row) {
+    var badges = [];
+    if (row.peer_live_count <= 2) badges.push({ label: 'thin sample · ' + row.peer_live_count + ' peer' + (row.peer_live_count === 1 ? '' : 's'), kind: 'warn' });
+    if (row.change_7d !== null && row.change_7d !== undefined && row.change_7d <= -10) badges.push({ label: 'TVL falling ' + fmtPct(row.change_7d), kind: 'warn' });
+    if (row.age_days !== null && row.age_days !== undefined && row.age_days < 180) badges.push({ label: 'young · ' + fmtAge(row.age_days), kind: 'note' });
+    if ((row.chains || []).length <= 1) badges.push({ label: 'single chain', kind: 'note' });
+    return badges;
+  }
+
+  // Cautious efficiency: the low end of the evidence range per farm dollar.
+  // Ranking by the point estimate alone rewards thin-sample rows whose
+  // category median is one outlier; ranking by the low end asks what the
+  // launch is worth even if only the weaker estimate is right.
+  function cautiousPerDollar(row) {
+    return evidenceRange(row).low / farmTotals(row).total_usd;
+  }
+
   function readHash() {
     var hash = window.location.hash.replace(/^#/, '');
     if (!hash) return;
@@ -149,6 +216,16 @@
     if (params.get('chain')) state.chain = params.get('chain');
     if (params.get('wl') === '1') state.wl = true;
     if (params.get('tab')) state.tab = params.get('tab');
+    if (params.get('budget')) state.budget = Number(params.get('budget')) || state.budget;
+    if (params.get('min')) state.minImplied = Number(params.get('min')) || 0;
+    if (params.get('maxfarm')) state.maxFarm = Number(params.get('maxfarm')) || 0;
+    if (params.get('hidethin') === '1') state.hideThin = true;
+    if (params.get('hidefalling') === '1') state.hideFalling = true;
+    if (params.get('compare')) {
+      state.compare = params.get('compare').split(',').filter(function (slug) {
+        return DATA.rows.some(function (r) { return r.slug === slug; });
+      }).slice(0, 3);
+    }
   }
   function writeHash() {
     var params = new URLSearchParams();
@@ -157,6 +234,12 @@
     if (state.chain !== 'all') params.set('chain', state.chain);
     if (state.wl) params.set('wl', '1');
     if (state.tab !== 'pre-token') params.set('tab', state.tab);
+    if (state.budget !== 500) params.set('budget', String(state.budget));
+    if (state.minImplied > 0) params.set('min', String(state.minImplied));
+    if (state.maxFarm > 0) params.set('maxfarm', String(state.maxFarm));
+    if (state.hideThin) params.set('hidethin', '1');
+    if (state.hideFalling) params.set('hidefalling', '1');
+    if (state.compare.length > 0) params.set('compare', state.compare.join(','));
     if (state.selected) params.set('p', state.selected);
     var next = params.toString();
     if (next) window.history.replaceState(null, '', '#' + next);
@@ -169,6 +252,10 @@
       if (state.wl && !r.watchlist) return false;
       if (state.category !== 'all' && r.category !== state.category) return false;
       if (state.chain !== 'all' && !(r.chains || []).includes(state.chain)) return false;
+      if (state.minImplied > 0 && r.implied_value_usd < state.minImplied) return false;
+      if (state.maxFarm > 0 && farmTotals(r).total_usd > state.maxFarm) return false;
+      if (state.hideThin && r.peer_live_count <= 2) return false;
+      if (state.hideFalling && r.change_7d !== null && r.change_7d <= -10) return false;
       if (!q) return true;
       var hay = [r.name, r.slug, r.category, (r.chains || []).join(' ')].join(' ').toLowerCase();
       return hay.indexOf(q) >= 0;
@@ -184,6 +271,8 @@
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
       else if (key === 'peer') { av = a.peer_multiple; bv = b.peer_multiple; }
       else if (key === 'farm') { av = farmTotals(a).total_usd; bv = farmTotals(b).total_usd; }
+      else if (key === 'low') { av = evidenceRange(a).low; bv = evidenceRange(b).low; }
+      else if (key === 'eff') { av = cautiousPerDollar(a); bv = cautiousPerDollar(b); }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -231,12 +320,101 @@
         ),
         el('li', null,
           el('b', { text: 'Peer is the evidence. ' }),
-          'The peer multiple is the median market-cap / TVL of the live-token protocols in the same category. When a category has 0–2 live peers, the multiple is shrunk toward the overall live median — the detail view says so, with the sample size, so a thin sample is visible, not hidden.'
+          'The peer multiple is the median market-cap / TVL of the live-token protocols in the same category. When a category has 0–2 live peers, the multiple is shrunk toward the overall live median — the detail view says so, with the sample size, so a thin sample is visible, not hidden. Every row also carries an evidence range: the implied value priced at the lower and the higher of the two estimates the shrinkage mixes, so a wide range means the number itself is uncertain.'
         ),
         el('li', null,
           el('b', { text: 'Farm total is the cost of the plan. ' }),
-          'Capital is deployed once and comes back when the position is unwound; gas is the part that is spent. The board\'s farm column shows the total for every row, and the summary above the board shows the median plan, the cheapest and the most expensive.'
+          'Capital is deployed once and comes back when the position is unwound; gas is the part that is spent. The board\'s farm column shows the total for every row, and the Farm first shortlist below turns a budget into a diversified set of plans, ranked by the low end of the evidence range per farm dollar.'
         )
+      )
+    );
+  }
+
+  // Farm first: where a limited budget goes. The rule is stated on the
+  // page and applied exactly as stated — rank every row by the low end of
+  // its evidence range per farm dollar (cautious efficiency), take the
+  // best row in each category so one category's thin sample cannot fill
+  // the whole budget, and keep taking while the plan fits what is left.
+  // Implied value is the launch's market cap, not what a farmer receives:
+  // this ranks where a launch would be biggest per dollar farmed, and the
+  // range says how much of that size survives the weaker estimate.
+  function farmFirstPicks(budget) {
+    var ranked = DATA.rows.slice().sort(function (a, b) {
+      return cautiousPerDollar(b) - cautiousPerDollar(a) || a.rank - b.rank;
+    });
+    var picks = [], spent = 0, categories = {};
+    ranked.forEach(function (r) {
+      var category = r.category || 'Other';
+      if (categories[category]) return;
+      var farm = farmTotals(r);
+      if (spent + farm.total_usd > budget) return;
+      categories[category] = true;
+      spent += farm.total_usd;
+      picks.push({ row: r, farm: farm, range: evidenceRange(r) });
+    });
+    return { picks: picks, spent: spent };
+  }
+
+  function farmFirst() {
+    var budgets = [250, 500, 1000, 2000];
+    var result = farmFirstPicks(state.budget);
+    var picks = result.picks;
+    var capital = picks.reduce(function (n, p) { return n + p.farm.capital_usd; }, 0);
+    var gas = picks.reduce(function (n, p) { return n + p.farm.gas_usd; }, 0);
+    var active = picks.reduce(function (n, p) { return n + p.farm.active_minutes; }, 0);
+    var combined = picks.reduce(function (n, p) { return n + p.row.implied_value_usd; }, 0);
+    var combinedLow = picks.reduce(function (n, p) { return n + p.range.low; }, 0);
+    var combinedHigh = picks.reduce(function (n, p) { return n + p.range.high; }, 0);
+    return el('section', { class: 'planner', 'aria-label': 'Farm first: a budget shortlist' },
+      el('div', { class: 'cats-head' },
+        el('h2', { text: 'Farm first: where a budget goes' }),
+        el('div', { class: 'tabs', role: 'group', 'aria-label': 'Farm budget' },
+          budgets.map(function (b) {
+            return el('button', {
+              type: 'button', 'aria-pressed': state.budget === b ? 'true' : 'false',
+              text: '$' + b.toLocaleString('en-US'),
+              onclick: function () { state.budget = b; writeHash(); render(); }
+            });
+          })
+        )
+      ),
+      el('p', { class: 'sub', text: 'Ranked by the low end of each row\'s evidence range per farm dollar, one protocol per category, taken while the plan fits the budget. Implied value is the launch\'s market cap, not what a farmer receives — this is where a launch would be biggest per dollar farmed, sized by the weaker of the two peer estimates.' }),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'plan-table' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Pick' }),
+            el('th', { scope: 'col', text: 'Protocol' }),
+            el('th', { scope: 'col', text: 'Farm total' }),
+            el('th', { scope: 'col', text: 'Active time' }),
+            el('th', { scope: 'col', text: 'Hold' }),
+            el('th', { scope: 'col', text: 'Implied value' }),
+            el('th', { scope: 'col', text: 'Evidence range' })
+          )),
+          el('tbody', null, picks.map(function (p, i) {
+            return el('tr', { tabindex: '0', onclick: function () { openDetail(p.row.slug); } },
+              el('td', { class: 'num', text: String(i + 1) }),
+              el('td', null, el('div', { class: 'name' },
+                el('b', { text: '#' + p.row.rank + ' ' + p.row.name }),
+                el('span', { class: 'sub', text: (p.row.category || 'Other') + ' · ' + p.row.peer_live_count + ' live peer' + (p.row.peer_live_count === 1 ? '' : 's') })
+              )),
+              el('td', null, el('div', { class: 'farm-cell' },
+                el('span', { class: 'num', text: '$' + p.farm.total_usd }),
+                el('span', { class: 'sub', text: '$' + p.farm.capital_usd + ' capital + $' + p.farm.gas_usd + ' gas' })
+              )),
+              el('td', { class: 'num', text: fmtMinutes(p.farm.active_minutes) }),
+              el('td', { class: 'num', text: p.farm.hold_days + 'd' }),
+              el('td', { class: 'num', text: fmtUsd(p.row.implied_value_usd) }),
+              el('td', { class: 'num', text: fmtUsd(p.range.low) + ' – ' + fmtUsd(p.range.high) })
+            );
+          }))
+        )
+      ),
+      el('div', { class: 'facts plan-facts' },
+        el('div', { class: 'fact' }, el('span', { text: 'Spent of $' + state.budget.toLocaleString('en-US') + ' budget' }), el('b', { text: '$' + result.spent + ' · ' + picks.length + ' protocols · ' + picks.length + ' categories' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Capital (returns on unwind)' }), el('b', { text: '$' + capital })),
+        el('div', { class: 'fact' }, el('span', { text: 'Gas (the part spent)' }), el('b', { text: '$' + gas })),
+        el('div', { class: 'fact' }, el('span', { text: 'Active time, all plans' }), el('b', { text: fmtMinutes(active) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Combined implied value' }), el('b', { text: fmtUsd(combined) + ' (' + fmtUsd(combinedLow) + ' – ' + fmtUsd(combinedHigh) + ')' }))
       )
     );
   }
@@ -377,13 +555,37 @@
     chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
     var wl = el('input', { type: 'checkbox', id: 'wl', checked: state.wl ? 'checked' : null, 'aria-label': 'Watchlist only' });
     wl.addEventListener('change', function () { state.wl = wl.checked; writeHash(); render(); });
+    var minSelect = el('select', { id: 'min-implied', 'aria-label': 'Minimum implied value' },
+      [[0, 'Any size'], [1000000, 'At least $1M'], [10000000, 'At least $10M'], [50000000, 'At least $50M'], [100000000, 'At least $100M']]
+        .map(function (o) { return el('option', { value: String(o[0]), text: o[1], selected: o[0] === state.minImplied ? 'selected' : null }); })
+    );
+    minSelect.addEventListener('change', function () { state.minImplied = Number(minSelect.value) || 0; writeHash(); render(); });
+    var farmSelect = el('select', { id: 'max-farm', 'aria-label': 'Maximum farm total' },
+      [[0, 'Any farm cost'], [80, 'Farm at most $80'], [120, 'Farm at most $120'], [173, 'Farm at most $173']]
+        .map(function (o) { return el('option', { value: String(o[0]), text: o[1], selected: o[0] === state.maxFarm ? 'selected' : null }); })
+    );
+    farmSelect.addEventListener('change', function () { state.maxFarm = Number(farmSelect.value) || 0; writeHash(); render(); });
+    var hideThin = el('input', { type: 'checkbox', id: 'hide-thin', checked: state.hideThin ? 'checked' : null, 'aria-label': 'Hide thin peer samples' });
+    hideThin.addEventListener('change', function () { state.hideThin = hideThin.checked; writeHash(); render(); });
+    var hideFalling = el('input', { type: 'checkbox', id: 'hide-falling', checked: state.hideFalling ? 'checked' : null, 'aria-label': 'Hide TVL falling 10 percent or more' });
+    hideFalling.addEventListener('change', function () { state.hideFalling = hideFalling.checked; writeHash(); render(); });
+    var sortSelect = el('select', { id: 'sort-by', 'aria-label': 'Sort the board' },
+      [['implied', 'Implied value'], ['low', 'Low end of range (cautious)'], ['eff', 'Low end per farm dollar'], ['tvl', 'TVL'], ['growth', '7d growth'], ['farm', 'Farm total']]
+        .map(function (o) { return el('option', { value: o[0], text: o[1], selected: o[0] === state.sort ? 'selected' : null }); })
+    );
+    sortSelect.addEventListener('change', function () { state.sort = sortSelect.value; state.dir = sortSelect.value === 'farm' ? 1 : -1; render(); });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; writeHash(); render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; writeHash(); render(); } });
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
+      el('div', { class: 'field' }, el('label', { for: 'min-implied', text: 'Implied value' }), minSelect),
+      el('div', { class: 'field' }, el('label', { for: 'max-farm', text: 'Farm cost' }), farmSelect),
+      el('div', { class: 'field' }, el('label', { for: 'sort-by', text: 'Sort by' }), sortSelect),
       el('label', { class: 'check', for: 'wl' }, wl, 'Watchlist only'),
+      el('label', { class: 'check', for: 'hide-thin' }, hideThin, 'Hide thin sample'),
+      el('label', { class: 'check', for: 'hide-falling' }, hideFalling, 'Hide TVL falling ≥10%'),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
@@ -404,7 +606,7 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.wl = false; writeHash(); render(); } })
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.wl = false; state.minImplied = 0; state.maxFarm = 0; state.hideThin = false; state.hideFalling = false; writeHash(); render(); } })
       ));
     }
     var max = list[0].implied_value_usd || 1;
@@ -413,9 +615,15 @@
       var growth = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
       var growthClass = r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg';
       var farm = farmTotals(r);
+      var range = evidenceRange(r);
+      var badges = riskBadges(r).slice(0, 3);
+      var inCompare = state.compare.indexOf(r.slug) >= 0;
       var nameCell = el('div', { class: 'name' },
         el('span', null, el('b', { text: r.name }), r.watchlist ? el('span', { class: 'badge', text: 'watchlist' }) : null),
-        el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') })
+        el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') }),
+        badges.length > 0 ? el('span', { class: 'badges' }, badges.map(function (b) {
+          return el('span', { class: 'risk risk-' + b.kind, text: b.label });
+        })) : null
       );
       var tr = el('tr', {
         'data-selected': state.selected === r.slug ? 'true' : 'false',
@@ -429,22 +637,37 @@
         el('td', { class: 'num ' + growthClass, text: growth }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
         el('td', { class: 'num', text: fmtMult(r.peer_multiple) }),
-        el('td', null, el('div', { class: 'implied' },
-          el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
-          el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+        el('td', null, el('div', { class: 'implied-cell' },
+          el('div', { class: 'implied' },
+            el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
+            el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+          ),
+          el('span', { class: 'sub', text: 'range ' + fmtUsd(range.low) + ' – ' + fmtUsd(range.high) })
         )),
         el('td', null, el('div', { class: 'farm-cell' },
           el('span', { class: 'num', text: '$' + farm.total_usd }),
           el('span', { class: 'sub', text: '$' + farm.capital_usd + ' capital + $' + farm.gas_usd + ' gas · ' + farm.hold_days + 'd hold' })
         )),
-        el('td', null, el('span', { class: 'status', text: 'no token' }))
+        el('td', null, el('div', { class: 'token-cell' },
+          el('span', { class: 'status', text: 'no token' }),
+          el('button', {
+            type: 'button', class: 'compare-btn', 'aria-pressed': inCompare ? 'true' : 'false',
+            text: inCompare ? 'Comparing' : 'Compare',
+            onclick: function (e) {
+              e.stopPropagation();
+              if (inCompare) state.compare = state.compare.filter(function (s) { return s !== r.slug; });
+              else if (state.compare.length < 3) state.compare = state.compare.concat(r.slug);
+              writeHash(); render();
+            }
+          })
+        ))
       );
       tbody.appendChild(tr);
     });
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Farm total is the plan\'s capital plus its gas, with the hold in days. Select a row for its model and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The range under each implied value prices the row at the lower and higher of the two peer estimates the model mixes. Farm total is the plan\'s capital plus its gas, with the hold in days. Select a row for its model and farm plan, or Compare to set up to three rows side by side.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -459,6 +682,60 @@
           tbody
         )
       )
+    );
+  }
+
+  // Up to three rows side by side, on the figures the decision turns on:
+  // size, the evidence range and its width, the peer sample behind the
+  // multiple, the farm plan's cost and time, and cautious efficiency.
+  // The strongest figure in each row is marked, so the trade-off between
+  // a bigger launch and a surer one is visible without mental arithmetic.
+  function comparePanel() {
+    var chosen = state.compare.map(function (slug) {
+      return DATA.rows.filter(function (r) { return r.slug === slug; })[0];
+    }).filter(Boolean);
+    if (chosen.length === 0) return null;
+    var metrics = [
+      { label: 'Rank', value: function (r) { return '#' + r.rank; }, best: function (r) { return -r.rank; } },
+      { label: 'Implied value', value: function (r) { return fmtUsd(r.implied_value_usd); }, best: function (r) { return r.implied_value_usd; } },
+      { label: 'Evidence range', value: function (r) { var g = evidenceRange(r); return fmtUsd(g.low) + ' – ' + fmtUsd(g.high); }, best: function (r) { return evidenceRange(r).low; } },
+      { label: 'Range width', value: function (r) { return evidenceRange(r).width.toFixed(1) + 'x'; }, best: function (r) { return -evidenceRange(r).width; } },
+      { label: 'TVL', value: function (r) { return fmtUsd(r.tvl_usd); }, best: function (r) { return r.tvl_usd; } },
+      { label: '7d growth', value: function (r) { return fmtPct(r.change_7d); }, best: function (r) { return r.change_7d === null ? -Infinity : r.change_7d; } },
+      { label: 'Age, no token', value: function (r) { return fmtAge(r.age_days); }, best: function (r) { return r.age_days === null ? -Infinity : r.age_days; } },
+      { label: 'Peer multiple (live peers)', value: function (r) { return fmtMult(r.peer_multiple) + ' (' + r.peer_live_count + ')'; }, best: function (r) { return r.peer_live_count; } },
+      { label: 'Farm total', value: function (r) { var f = farmTotals(r); return '$' + f.total_usd + ' · ' + fmtMinutes(f.active_minutes) + ' · ' + f.hold_days + 'd hold'; }, best: function (r) { return -farmTotals(r).total_usd; } },
+      { label: 'Low end per farm dollar', value: function (r) { return fmtUsd(Math.round(cautiousPerDollar(r))); }, best: function (r) { return cautiousPerDollar(r); } },
+      { label: 'Cautions', value: function (r) { var b = riskBadges(r); return b.length > 0 ? b.map(function (x) { return x.label; }).join('; ') : 'none'; }, best: function (r) { return -riskBadges(r).length; } }
+    ];
+    return el('section', { class: 'panel compare', 'aria-label': 'Compare protocols' },
+      el('div', { class: 'cats-head' },
+        el('h2', { text: 'Compare' + (chosen.length < 3 ? ' — add up to ' + (3 - chosen.length) + ' more from the board' : '') }),
+        el('button', { type: 'button', class: 'button', text: 'Clear compare', onclick: function () { state.compare = []; writeHash(); render(); } })
+      ),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'compare-table' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Figure' }),
+            chosen.map(function (r) {
+              return el('th', { scope: 'col' },
+                el('button', { type: 'button', class: 'compare-name', text: r.name, onclick: function () { openDetail(r.slug); } }),
+                el('span', { class: 'sub', text: (r.category || 'Other') })
+              );
+            })
+          )),
+          el('tbody', null, metrics.map(function (m) {
+            var bestValue = Math.max.apply(null, chosen.map(m.best));
+            return el('tr', null,
+              el('td', { class: 'sub', text: m.label }),
+              chosen.map(function (r) {
+                return el('td', { class: 'num' + (chosen.length > 1 && m.best(r) === bestValue ? ' best' : ''), text: m.value(r) });
+              })
+            );
+          }))
+        )
+      ),
+      el('p', { class: 'sub', text: 'The strongest figure in each row is marked. Range width is high divided by low: 1.0x would mean both peer estimates agree, and a wide range is the model saying its own number is uncertain.' })
     );
   }
 
@@ -499,6 +776,7 @@
         'implied = round( tvl_usd x peer_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + min(chains - 1, ' + m.breadth_max_chains + ') x ' + m.breadth_per_chain + ') )'
       ),
       el('p', { class: 'sub', text: 'Peer multiple: the median market-cap / TVL of the live-token protocols in the same category, shrunk toward the overall live median of ' + fmtMult(DATA.overall_peer_multiple) + ' and clamped to ' + m.peer_low + 'x-' + m.peer_high + 'x. A category with no live peer uses the overall median. TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Bridges, liquid-staking and exchange products are excluded, because they are a token that already trades in another form.' }),
+      el('p', { class: 'sub', text: 'Evidence range: every row also shows the implied value priced at the lower and the higher of the two estimates the shrinkage mixes — the clamped category median and the overall live median — so the width of the range is the model\'s own disagreement, not an added error bar. A category with no live peer has only the market estimate, so its range is the market-wide interquartile band of live peer ratios (' + fmtMult(DATA.overall_peer_p25) + '–' + fmtMult(DATA.overall_peer_p75) + ', clamped to the model band), the widest on the board. The Farm first shortlist ranks by the low end of the range per farm dollar, one protocol per category.' }),
       el('h3', { text: 'Peer multiples used, by category (' + peerRows.length + ' categories)' }),
       el('div', { class: 'table-wrap' },
         el('table', { class: 'peer-table' },
@@ -565,6 +843,40 @@
         el('div', null, el('span', { text: 'x chain breadth multiplier (' + String(row.breadth_multiplier) + 'x, ' + (row.chains || []).length + ' chains)' }), el('b', { class: 'num', text: fmtUsd(Math.round(afterBreadth)) })),
         el('div', null, el('span', { text: 'Rounded implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       )
+    ));
+    // How sure is this number? The evidence range, drawn as a bar on a
+    // logarithmic scale (ranges run from 1.0x to 20x wide, so a linear bar
+    // would crush the narrow ones), with the point estimate marked where
+    // the shrinkage puts it between the two estimates.
+    var range = evidenceRange(row);
+    var logLow = Math.log(Math.max(1, range.low));
+    var logHigh = Math.log(Math.max(range.low + 1, range.high));
+    var markerPct = Math.round(((Math.log(row.implied_value_usd) - logLow) / (logHigh - logLow)) * 100);
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'How sure is this number?' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'Evidence range' }), el('b', { class: 'num', text: fmtUsd(range.low) + ' – ' + fmtUsd(range.high) })),
+        el('div', null, el('span', { text: 'Range width (high / low)' }), el('b', { class: 'num', text: range.width.toFixed(1) + 'x' })),
+        el('div', null, el('span', { text: 'Multiple at the low end' }), el('b', { class: 'num', text: fmtMult(range.lowMult) })),
+        el('div', null, el('span', { text: 'Multiple used' }), el('b', { class: 'num', text: fmtMult(row.peer_multiple) })),
+        el('div', null, el('span', { text: 'Multiple at the high end' }), el('b', { class: 'num', text: fmtMult(range.highMult) })),
+        el('div', null, el('span', { text: 'Low end per farm dollar' }), el('b', { class: 'num', text: fmtUsd(Math.round(cautiousPerDollar(row))) }))
+      ),
+      el('div', { class: 'range-bar', 'aria-hidden': 'true' },
+        el('i', { class: 'range-fill' }),
+        el('i', { class: 'range-marker', style: 'left:' + Math.min(98, Math.max(0, markerPct)) + '%' })
+      ),
+      el('div', { class: 'range-labels' },
+        el('span', { class: 'num', text: fmtUsd(range.low) }),
+        el('span', { class: 'num', text: 'estimate ' + fmtUsd(row.implied_value_usd) }),
+        el('span', { class: 'num', text: fmtUsd(range.high) })
+      ),
+      el('p', { class: 'sub', text: 'The range prices this row at the two estimates the shrinkage mixes: ' + range.basis + '. The marker is the point estimate, on a logarithmic scale. ' +
+        (range.width >= 4
+          ? 'A range this wide means the category\'s own evidence and the market-wide evidence disagree sharply — the rank is real, but the size is not settled.'
+          : range.width >= 2
+            ? 'The two estimates disagree by more than two to one, so read the implied value as an order of magnitude, not a figure.'
+            : 'The two estimates broadly agree, so this row\'s size rests on deeper peer evidence than most of the board.') })
     ));
     // How much the category's own evidence can be trusted. The multiple is
     // a weighted mix: the category median carries the weight of its live
@@ -637,12 +949,15 @@
     shell.appendChild(header());
     shell.appendChild(lede());
     shell.appendChild(howToRead());
+    shell.appendChild(farmFirst());
     shell.appendChild(categorySummary());
     shell.appendChild(spotlight());
     shell.appendChild(topChart());
     shell.appendChild(controls());
     if (state.tab === 'pre-token') {
       shell.appendChild(farmSummary());
+      var compare = comparePanel();
+      if (compare) shell.appendChild(compare);
       shell.appendChild(boardTable());
       shell.appendChild(modelPanel());
     } else {
