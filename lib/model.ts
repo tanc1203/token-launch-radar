@@ -201,6 +201,9 @@ export interface RadarData {
   early_size: number;
   live_size: number;
   overall_peer_multiple: number;
+  /** Quartiles of every live peer ratio: the market-wide dispersion behind the evidence range. */
+  overall_peer_p25: number;
+  overall_peer_p75: number;
   peers: PeerMultiple[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -237,6 +240,22 @@ function median(sorted: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/**
+ * A percentile of a sorted list by linear interpolation between closest
+ * ranks, or null when it is empty. The dashboard's evidence range for a
+ * category with no live peer is the market-wide interquartile range, so
+ * the quartiles of every live ratio are computed here, from the snapshot,
+ * beside the median they belong to.
+ */
+function percentile(sorted: number[], q: number): number | null {
+  if (sorted.length === 0) return null;
+  const at = (sorted.length - 1) * q;
+  const low = Math.floor(at);
+  const high = Math.ceil(at);
+  if (low === high) return sorted[low]!;
+  return sorted[low]! * (high - at) + sorted[high]! * (at - low);
+}
+
 /** Clamp a number into [low, high]. */
 function clamp(n: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, n));
@@ -249,13 +268,20 @@ function clamp(n: number, low: number, high: number): number {
  * and clamped to [peer_low, peer_high]. Categories with no live protocol fall
  * back to the overall median. Nothing here names a protocol or a multiple.
  */
-export function peerMultiples(snapshot: Snapshot, model: ModelConstants = MODEL): { overall: number; peers: PeerMultiple[] } {
+export function peerMultiples(
+  snapshot: Snapshot,
+  model: ModelConstants = MODEL,
+): { overall: number; overallP25: number; overallP75: number; peers: PeerMultiple[] } {
   const live = snapshot.protocols.filter(
     (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0,
   );
   const allRatios = live.map((p) => (p.mcap_usd as number) / p.tvl_usd).sort((a, b) => a - b);
   const overallRaw = median(allRatios) ?? 0.2;
   const overall = clamp(overallRaw, model.peer_low, model.peer_high);
+  // The market-wide quartiles, unclamped: the dashboard clamps them to the
+  // model's band when it draws a no-peer category's evidence range.
+  const overallP25 = percentile(allRatios, 0.25) ?? overall;
+  const overallP75 = percentile(allRatios, 0.75) ?? overall;
 
   const byCategory = new Map<string, number[]>();
   for (const p of live) {
@@ -287,7 +313,7 @@ export function peerMultiples(snapshot: Snapshot, model: ModelConstants = MODEL)
       used_multiple: Math.round(used * 10000) / 10000,
     };
   });
-  return { overall, peers };
+  return { overall, overallP25, overallP75, peers };
 }
 
 /** The peer multiple a category scores with, from the computed table. */
@@ -652,7 +678,7 @@ export function radarRow(row: BoardRow): RadarRow {
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
-  const { overall, peers } = peerMultiples(snapshot, model);
+  const { overall, overallP25, overallP75, peers } = peerMultiples(snapshot, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !r.watchlist).length;
   const radar: RadarData = {
@@ -666,6 +692,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     early_size: early,
     live_size: live.length,
     overall_peer_multiple: overall,
+    overall_peer_p25: overallP25,
+    overall_peer_p75: overallP75,
     peers,
     rows: board.map(radarRow),
     live,
