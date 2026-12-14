@@ -1,15 +1,50 @@
-# Token Radar v2
+# Token Radar v5
 
 [![make.fun](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/tanc1203/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/tanc1203/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
 
 A token launch radar for make.fun's [`token-radar-01` bounty](https://make.fun/bounty/token-radar-01). It reads a sealed
-DefiLlama snapshot of every protocol, ranks the ones that record no token by
-what a launch would be worth, and shows a dashboard with the board, a detail
-view for every protocol, and a costed farm plan for each one.
+DefiLlama snapshot of every protocol, accounts for all 758 of them, ranks
+the 198 that record no token and are not a product of one that trades by
+what a launch would be worth, and shows a dashboard with the full ledger,
+the board, a detail view for every protocol, and a costed farm plan with
+a costed conclusion for each one. V5 adds the ledger and the per-row farm
+conclusions; the ranking model (`radar-2`) is unchanged.
 
-## Model (`radar-2`)
+## All 758 protocols, accounted for
+
+Nothing in the snapshot is dropped. Every protocol is in exactly one of
+three buckets, derived in `lib/model.ts` (`buildLedger`) from the same
+rules that build the board, so the ledger stays true on a fresh snapshot
+and the counts sum by construction:
+
+| Bucket | Count | What it is |
+| --- | ---: | --- |
+| Ranked on the board | 198 | 40 watchlist (at least $50M TVL, no token on record) + 158 early radar below that floor |
+| Token on record | 416 | Records a token (symbol, CoinGecko id, or market cap), so not a launch candidate |
+| Pre-token, excluded | 144 | A product of a token that already trades, an exchange, or a versioned pool — reason below |
+| **Snapshot total** | **758** | 198 + 416 + 144 |
+
+The 416 token-on-record protocols are not all priced the same way: 144
+carry a market cap on record, and the 128 with market cap and TVL both
+above zero are the ones that actually price the peer multiples. The
+dashboard's live-token view shows the 24 largest of them by market cap.
+
+The 144 excluded pre-token protocols, grouped by the first rule that
+excludes them (category rules before name rules, so a protocol matching
+several rules — an exchange's staked-ETH product is both — is counted
+exactly once and the buckets sum to 144):
+
+| Excluded bucket | Count | Why it is not a launch | Largest examples |
+| --- | ---: | --- | --- |
+| Bridge / canonical bridge | 43 | A bridge moves a token that already trades | WBTC, Coinbase Bridge, Binance Bitcoin |
+| Liquid staking / restaking / restaked BTC | 43 | A staking product of an asset that already trades | Binance staked ETH, Binance Staked SOL, Liquid Collective |
+| Centralised exchange (CEX) | 42 | An exchange, not a protocol launch candidate | Bybit, Bitfinex, Robinhood |
+| Versioned pool | 11 | The name ends in a release marker: a pool version of another protocol | RocketSwap Anubis V2, Aera V3, Aera V2 |
+| Wrapped / staked / staking product | 5 | The name says wrapped, staked or staking | Starknet BTC Staking, Zircuit Staking, Chiliz Governance Staking |
+
+## Model (`radar-2`, unchanged in v5)
 
 Implied value is computed from the snapshot's own figures only, in one
 function in `lib/model.ts` — no protocol name is ever special-cased:
@@ -32,8 +67,10 @@ cap would be `implied`. It is a model, not a prediction that a token will launch
 The board covers all 40 watchlist protocols plus every other rankable
 pre-token protocol (158 more, 198 rows in all). Rankable means: records no
 token, and is not a bridge, liquid-staking / restaking product, exchange, or
-versioned pool of a token that already trades. Live-token protocols are set
-aside in their own view, shown with their market caps.
+versioned pool of a token that already trades. The 416 protocols that
+record a token are accounted for in the ledger above, never ranked; the
+128 of them with a market cap and TVL above zero price the peer multiples,
+and the 24 largest by market cap are shown in the live-token view.
 
 Each farm plan has 7 steps, derived from the protocol's category, chains,
 TVL and age, each with a cost and a time: a fresh wallet, the main deposit,
@@ -64,6 +101,33 @@ detail view and the model can never disagree about a plan's cost:
 The board shows each row's total and hold, sortable by farm total. The
 detail view shows the totals and a cost breakdown for every step, so a
 reader can see where the money and the time go before deciding to farm.
+
+### The costed farm conclusion, on every row
+
+A plan's cost alone does not say whether it is worth running. Every row
+therefore carries a **conclusion** that puts cost and cautious size in
+one statement: the evidence range's low end (below) per farm dollar and
+per active hour, beside the capital-versus-gas split and the hold. It is
+shown on the board row, in full in the detail view, in the compare tray,
+and the board sorts by either figure. Read it as exposure, not proceeds:
+implied value is the launch's market cap, no allocation to farmers is
+promised, and the conclusion never claims a profit — it states how much
+cautious launch size each farm dollar and each active hour is exposed to.
+
+Three rows from the sealed snapshot, exactly as the dashboard computes
+them (low end = evidence-range low end; active time over the hold):
+
+| Row | Plan | Low end | Per farm $ | Per active hour |
+| --- | --- | ---: | ---: | ---: |
+| #1 Steakhouse Financial | $173 ($150 capital returned + $23 gas spent), 95 min, 30d | $528,733,491 | $3,056,263 | $333,936,942 |
+| #5 USDD | $173 ($150 + $23), 95 min, 30d | $156,311,237 | $903,533 | $98,722,887 |
+| #7 Polymarket International | $119 ($100 + $19), 95 min, 30d | $68,162,195 | $572,792 | $43,049,807 |
+
+The detail view states the same conclusion in one sentence — for
+Steakhouse: "$173 out of pocket ($150 capital, returned on unwind; $23
+gas, spent), 1h 35m active over a 30-day hold, for exposure to a launch
+whose cautious size is $528.7M — $3.1M of cautious launch size per farm
+dollar and $333.9M per active hour."
 
 ### The evidence range — how sure is each number?
 
@@ -124,17 +188,24 @@ is fetched at run time. The steps, in order, are:
 
 1. **Collect the universe.** Every protocol in the snapshot is read, with
    its TVL, 7-day change, chains, category, listing age, and token status
-   (a token address, a market cap, or null for no token).
-2. **Split live from pre-token.** A protocol with a traded token is live:
-   it is set aside for the peer table and the live-token view, with its
-   market cap shown. It is never ranked as a launch candidate.
+   (a token address, a market cap, or null for no token). In the sealed
+   snapshot that is 758 protocols, and every one of them is accounted for
+   in the ledger at the top of this README and on the dashboard cover.
+2. **Split token-on-record from pre-token.** A protocol that records a
+   token (416 in the sealed snapshot) is never ranked as a launch
+   candidate. The 128 of them with a market cap and TVL both above zero
+   price the peer table; the 24 largest by market cap are shown in the
+   live-token view, with their market caps.
 3. **Exclude products that are not launches.** Bridges, liquid-staking
    and restaking products, centralised exchanges, versioned pools, and
    wrapped or staked products of a token that already trades are excluded
    from the board, because issuing a token for them would not be a new
    launch. 144 pre-token protocols were excluded on this rule in the
-   sealed snapshot, including wrapped BTC, staked ETH products, and
-   exchange tokens.
+   sealed snapshot — 43 bridges, 43 liquid-staking / restaking /
+   restaked-BTC, 42 exchanges, 11 versioned pools and 5 wrapped / staked
+   products by name, each counted once under the first rule that matches
+   (category before name), with the largest examples named in the ledger.
+   The remaining 198 pre-token protocols are the board.
 4. **Price each category from its live peers.** For every category, take
    the median market-cap / TVL of its live-token protocols. That median
    is the category's peer multiple. It is clamped to 0.05x–1.00x first,
@@ -162,10 +233,12 @@ is fetched at run time. The steps, in order, are:
 8. **State the uncertainty, then spend a budget against it.** Each row's
    evidence range prices it at the lower and higher of the two peer
    estimates the shrinkage mixes (the market-wide interquartile band
-   when the category has no live peer). The Farm first shortlist ranks
-   by the range's low end per farm dollar, one protocol per category,
-   so a budget is allocated on cautious size and diversification rather
-   than on the point estimate alone.
+   when the category has no live peer). Each row's farm conclusion
+   divides that range's low end by the plan's total cost and by its
+   active hours, beside the capital-returned / gas-spent split. The
+   Farm first shortlist ranks by the range's low end per farm dollar,
+   one protocol per category, so a budget is allocated on cautious size
+   and diversification rather than on the point estimate alone.
 
 ### Worked example — Steakhouse Financial, rank 1
 
@@ -195,8 +268,12 @@ live median, nothing more.
 ## Dashboard
 
 Static page, no network, no framework: `dashboard/index.html`, `app.css`,
-`app.js`, fed by `data.js` written beside it. A "How to read this board"
-explainer, the Farm first budget shortlist ($250–$2,000, ranked by the
+`app.js`, fed by `data.js` written beside it. The cover states the full
+accounting — 758 protocols, 198 ranked + 416 token on record + 144
+excluded — and the ledger section under it breaks the 144 exclusions
+into their five buckets with counts, reasons and largest examples, and
+states that 128 of the 416 price the peer multiples. Then a "How to
+read this board" explainer, the Farm first budget shortlist ($250–$2,000, ranked by the
 low end of each row's evidence range per farm dollar, one protocol per
 category, with capital / gas / active-time / combined-range totals), a
 category summary strip (the 8 strongest categories by total implied
@@ -204,11 +281,14 @@ value, each clickable to filter the board), a Top 10 spotlight, a Top 10
 bar chart with pure CSS bars proportional to rank 1, search, category
 and chain filters, a watchlist-only toggle, minimum implied value and
 maximum farm cost filters, hide-thin-sample and hide-TVL-falling
-toggles, sorting by implied value, by the cautious low end, or by low
-end per farm dollar, risk badges on every row (thin peer sample, TVL
+toggles, sorting by implied value, by the cautious low end, by low
+end per farm dollar, or by low end per active hour, risk badges on every row (thin peer sample, TVL
 falling 10% or more in seven days, listed under 180 days ago, single
 chain — 102, 44, 49 and 113 rows respectively in the sealed snapshot),
-the evidence range under every implied value, a compare tray that sets
+the evidence range under every implied value, the costed farm conclusion
+under every farm total (capital returned versus gas spent, hold, active
+time, and the range's low end per farm dollar and per active hour), a
+compare tray that sets
 up to three rows side by side with the strongest figure in each row
 marked, a farm-cost summary above the board (median plan total $73 and
 median hold 45 days across the 198 rows, cheapest $69, most expensive
@@ -217,7 +297,8 @@ detail view (model breakdown with a step-by-step recompute check, a
 "How sure is this number?" evidence-range bar on a logarithmic scale
 with the estimate marked, the row's own peer row with its live peers
 and a plain-words note whenever the peer sample is thin, and a farm
-plan with totals and a cost breakdown per step), a live-token view, and
+plan with totals, the one-sentence costed conclusion, and a cost
+breakdown per step), a live-token view, and
 a peer-multiples table covering every category the board scores —
 including categories with one live peer or none, which fall back to the
 overall live median. Every view is in the URL hash (budget, filters,
@@ -239,8 +320,9 @@ the same snapshot bytes always write the same bytes.
 ## Screenshots
 
 Rendered from this dashboard at 1440x900 with headless Chromium:
-`1-board.png` (the board), `2-detail.png` (a protocol's detail view),
-`3-filtered.png` (a filtered view).
+`1-board.png` (the v5 cover: all 758 protocols accounted for, with the
+ledger), `2-detail.png` (a protocol's detail view), `3-filtered.png`
+(a filtered view).
 
 ## License
 

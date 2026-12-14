@@ -1,4 +1,7 @@
-// Token Radar v2 ("radar-2"): a working token-radar-01 entry (Node 22, standard library only).
+// Token Radar v5 entry (model "radar-2", unchanged): a working token-radar-01
+// entry (Node 22, standard library only). V5 adds the full snapshot ledger
+// (every protocol ranked, token-on-record, or excluded with a reason) and a
+// costed farm conclusion on every row; the ranking model does not change.
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every rankable pre-token protocol with the model in lib/model.ts, writes the
