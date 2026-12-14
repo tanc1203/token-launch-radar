@@ -1,4 +1,7 @@
-// Token Radar model v2 ("radar-2"): one snapshot in, one ranked board out.
+// Token Radar v5 entry, model v2 ("radar-2"): one snapshot in, one ranked board out.
+// V5 changes only the accounting around the model — a ledger that accounts for
+// every protocol in the snapshot, and a costed farm conclusion on every row.
+// The ranking model itself is unchanged from radar-2.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling)
 // and every other pre-token protocol that is not a wrapped, staked or bridged product
@@ -189,6 +192,35 @@ export interface PeerMultiple {
   used_multiple: number;
 }
 
+/** One exclusion bucket in the snapshot ledger: why these pre-token protocols are not ranked. */
+export interface LedgerBucket {
+  label: string;
+  reason: string;
+  count: number;
+  /** The largest protocols in the bucket by TVL, as examples. */
+  examples: string[];
+}
+
+/**
+ * The full accounting of the snapshot: every protocol in exactly one of
+ * ranked, token-on-record, or excluded pre-token (with the reason), so the
+ * three counts sum to the snapshot total by construction, on any snapshot.
+ */
+export interface SnapshotLedger {
+  total: number;
+  ranked: number;
+  ranked_watchlist: number;
+  ranked_early: number;
+  /** Protocols that record a token (a symbol, a CoinGecko id, or a market cap). */
+  token_recorded: number;
+  /** Of those, how many carry a market cap on record. */
+  token_with_mcap: number;
+  /** Of those, how many actually price the peer multiples (market cap and TVL both above zero). */
+  peer_priced: number;
+  excluded: number;
+  buckets: LedgerBucket[];
+}
+
 /** Everything the dashboard needs: the board, the live set, the peer table and the model. */
 export interface RadarData {
   as_of: string;
@@ -204,6 +236,7 @@ export interface RadarData {
   /** Quartiles of every live peer ratio: the market-wide dispersion behind the evidence range. */
   overall_peer_p25: number;
   overall_peer_p75: number;
+  ledger: SnapshotLedger;
   peers: PeerMultiple[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -393,6 +426,100 @@ export function isRankable(p: SnapshotProtocol): boolean {
     !WRAPPED_OR_STAKED.test(p.name) &&
     !EXCHANGE_PREFIX.test(p.name)
   );
+}
+
+/**
+ * The one exclusion bucket a pre-token protocol the board does not rank
+ * belongs to, or null when it is rankable. Category rules are checked
+ * before name rules, so a protocol that matches several rules (an
+ * exchange's staked-ETH product is both) is counted exactly once, under
+ * its category — the buckets therefore sum to the excluded total.
+ */
+function exclusionBucket(p: SnapshotProtocol): { label: string; reason: string } | null {
+  const category = p.category ?? '';
+  if (category === 'Bridge' || category === 'Canonical Bridge') {
+    return {
+      label: 'Bridge / canonical bridge',
+      reason: 'A bridge moves a token that already trades; it is not a launch of its own.',
+    };
+  }
+  if (category === 'Liquid Staking' || category === 'Liquid Restaking' || category === 'Restaked BTC') {
+    return {
+      label: 'Liquid staking / restaking / restaked BTC',
+      reason: 'A staking product of an asset that already trades, not a new launch.',
+    };
+  }
+  if (category === 'CEX') {
+    return {
+      label: 'Centralised exchange (CEX)',
+      reason: 'An exchange, not a protocol launch candidate.',
+    };
+  }
+  if (VERSIONED.test(p.name)) {
+    return {
+      label: 'Versioned pool',
+      reason: 'The name ends in a release marker: a pool version of another protocol.',
+    };
+  }
+  if (WRAPPED_OR_STAKED.test(p.name)) {
+    return {
+      label: 'Wrapped / staked / staking product',
+      reason: 'The name says wrapped, staked or staking: a product of a token that trades.',
+    };
+  }
+  if (EXCHANGE_PREFIX.test(p.name)) {
+    return {
+      label: "Exchange's own product",
+      reason: "The name begins with an exchange's name: that exchange's own product.",
+    };
+  }
+  return null;
+}
+
+/**
+ * Account for every protocol in the snapshot, derived from the same rules
+ * that build the board: ranked (the board itself), token on record (not
+ * pre-token), or excluded pre-token with its bucket. Nothing is hardcoded,
+ * so the ledger stays true on a fresh snapshot, and the three headline
+ * counts sum to the snapshot total by construction.
+ */
+export function buildLedger(snapshot: Snapshot, board: BoardRow[]): SnapshotLedger {
+  const rankedSlugs = new Set(board.map((r) => r.slug));
+  const tokenRecorded = snapshot.protocols.filter((p) => !isPreToken(p));
+  const excluded = snapshot.protocols.filter((p) => isPreToken(p) && !rankedSlugs.has(p.slug));
+  const byBucket = new Map<string, { label: string; reason: string; protocols: SnapshotProtocol[] }>();
+  for (const p of excluded) {
+    const bucket = exclusionBucket(p) ?? {
+      label: 'Other pre-token',
+      reason: 'Pre-token and not ranked, for no rule above; counted here so nothing is dropped.',
+    };
+    const group = byBucket.get(bucket.label) ?? { ...bucket, protocols: [] };
+    group.protocols.push(p);
+    byBucket.set(bucket.label, group);
+  }
+  const buckets: LedgerBucket[] = [...byBucket.values()]
+    .map((g) => ({
+      label: g.label,
+      reason: g.reason,
+      count: g.protocols.length,
+      examples: g.protocols
+        .slice()
+        .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+        .slice(0, 3)
+        .map((p) => p.name),
+    }))
+    .sort((a, b) => b.count - a.count || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  return {
+    total: snapshot.protocols.length,
+    ranked: board.length,
+    ranked_watchlist: board.filter((r) => r.watchlist).length,
+    ranked_early: board.filter((r) => !r.watchlist).length,
+    token_recorded: tokenRecorded.length,
+    token_with_mcap: tokenRecorded.filter((p) => p.mcap_usd !== null).length,
+    peer_priced: tokenRecorded.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0).length,
+    excluded: excluded.length,
+    buckets,
+  };
 }
 
 /** The snapshot's protocol by slug. */
@@ -694,6 +821,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     overall_peer_multiple: overall,
     overall_peer_p25: overallP25,
     overall_peer_p75: overallP75,
+    ledger: buildLedger(snapshot, board),
     peers,
     rows: board.map(radarRow),
     live,
