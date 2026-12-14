@@ -1,7 +1,9 @@
-// Token Radar v2 dashboard. It reads window.RADAR (written beside dashboard/ by
-// main.ts) and renders the ranked board, a filterable table, a per-protocol detail
-// view with the model's own inputs and the protocol's farm plan, and the peer
-// multiples the model computed. No network: every byte it shows is in data.js.
+// Token Radar v5 dashboard (model radar-2, unchanged). It reads window.RADAR
+// (written beside dashboard/ by main.ts) and renders the snapshot ledger that
+// accounts for every protocol, the ranked board, a filterable table, a
+// per-protocol detail view with the model's own inputs, the protocol's farm
+// plan and its costed conclusion, and the peer multiples the model computed.
+// No network: every byte it shows is in data.js.
 (function () {
   'use strict';
 
@@ -206,6 +208,33 @@
     return evidenceRange(row).low / farmTotals(row).total_usd;
   }
 
+  // The costed farm conclusion for one row: what the plan costs, split into
+  // capital that returns and gas that is spent, and what that buys in
+  // exposure — the evidence range's low end per farm dollar and per active
+  // hour. Exposure is the cautious size of the launch being farmed, not a
+  // farmer's proceeds: no allocation is promised to anyone, so the
+  // conclusion is stated as launch size per dollar and per hour, never as
+  // profit or return on the plan itself.
+  function farmConclusion(row) {
+    var farm = farmTotals(row);
+    var range = evidenceRange(row);
+    return {
+      farm: farm,
+      range: range,
+      lowPerDollar: range.low / farm.total_usd,
+      lowPerHour: range.low / (farm.active_minutes / 60),
+      verdict: '$' + farm.total_usd + ' out of pocket ($' + farm.capital_usd +
+        ' capital, returned on unwind; $' + farm.gas_usd + ' gas, spent), ' +
+        fmtMinutes(farm.active_minutes) + ' active over a ' + farm.hold_days +
+        '-day hold, for exposure to a launch whose cautious size is ' +
+        fmtUsd(range.low) + ' — ' + fmtUsd(Math.round(range.low / farm.total_usd)) +
+        ' of cautious launch size per farm dollar and ' +
+        fmtUsd(Math.round(range.low / (farm.active_minutes / 60))) +
+        ' per active hour. That is exposure, not proceeds: implied value is ' +
+        'the launch\'s market cap, and no allocation to farmers is promised.'
+    };
+  }
+
   function readHash() {
     var hash = window.location.hash.replace(/^#/, '');
     if (!hash) return;
@@ -273,6 +302,7 @@
       else if (key === 'farm') { av = farmTotals(a).total_usd; bv = farmTotals(b).total_usd; }
       else if (key === 'low') { av = evidenceRange(a).low; bv = evidenceRange(b).low; }
       else if (key === 'eff') { av = cautiousPerDollar(a); bv = cautiousPerDollar(b); }
+      else if (key === 'effhour') { av = farmConclusion(a).lowPerHour; bv = farmConclusion(b).lowPerHour; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -282,7 +312,7 @@
 
   function header() {
     return el('header', { class: 'top' },
-      el('div', { class: 'brand' }, el('span', { class: 'mark' }), el('span', { class: 'brand-name', text: 'Token Radar' })),
+      el('div', { class: 'brand' }, el('span', { class: 'mark' }), el('span', { class: 'brand-name', text: 'Token Radar v5' })),
       el('div', { class: 'top-meta' },
         el('span', { text: 'Snapshot ' + DATA.as_of }),
         el('span', { text: 'DefiLlama protocol index' }),
@@ -291,18 +321,86 @@
     );
   }
 
+  // The cover accounting, from data.js's ledger: every protocol in the
+  // snapshot is ranked, records a token, or is excluded pre-token with a
+  // stated reason, and the three counts sum to the snapshot total. The
+  // ledger is derived in lib/model.ts from the same rules that build the
+  // board, so it stays true on a fresh snapshot; the fallback below only
+  // covers a stale data.js written before the ledger existed.
+  function ledger() {
+    if (DATA.ledger) return DATA.ledger;
+    return {
+      total: DATA.board_size, ranked: DATA.board_size,
+      ranked_watchlist: DATA.watchlist_size, ranked_early: DATA.early_size,
+      token_recorded: 0, token_with_mcap: 0, peer_priced: 0, excluded: 0, buckets: []
+    };
+  }
+
   function lede() {
+    var L = ledger();
     return el('section', { class: 'lede' },
       el('div', null,
-        el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
-        el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The early radar adds ' + DATA.early_size + ' pre-token protocols below that floor. Implied value is a model, not a promise: it prices a launch at the protocol category\'s live median multiple of TVL.' })
+        el('h1', { text: L.total + ' protocols accounted for; ' + L.ranked + ' ranked by implied value' }),
+        el('p', { text: 'Every protocol in the sealed snapshot is in exactly one bucket: ' + L.ranked + ' ranked (' + L.ranked_watchlist + ' watchlist + ' + L.ranked_early + ' early radar), ' + L.token_recorded + ' already record a token, and ' + L.excluded + ' pre-token protocols excluded with the reason stated below — ' + L.ranked + ' + ' + L.token_recorded + ' + ' + L.excluded + ' = ' + L.total + ', nothing dropped. Implied value is a model, not a promise: it prices a launch at the protocol category\'s live median multiple of TVL.' })
       ),
       el('div', { class: 'facts' },
-        el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
-        el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Early rows below the floor' }), el('b', { text: String(DATA.early_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Snapshot protocols, all accounted for' }), el('b', { text: String(L.total) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Ranked (' + L.ranked_watchlist + ' watchlist + ' + L.ranked_early + ' early)' }), el('b', { text: String(L.ranked) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Token on record (not ranked)' }), el('b', { text: String(L.token_recorded) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Excluded pre-token, reason below' }), el('b', { text: String(L.excluded) })),
         el('div', { class: 'fact' }, el('span', { text: 'Overall live peer multiple' }), el('b', { text: fmtMult(DATA.overall_peer_multiple) }))
+      )
+    );
+  }
+
+  // The full ledger under the cover: the three headline buckets, what the
+  // token-on-record bucket actually contains (only the subset with a
+  // market cap and TVL prices the peer multiples), and every exclusion
+  // bucket with its count, its reason and its largest examples. Category
+  // rules are checked before name rules in the model, so a protocol that
+  // matches several exclusion rules is counted once and the buckets sum
+  // to the excluded total.
+  function ledgerSection() {
+    var L = ledger();
+    return el('section', { class: 'ledger', 'aria-label': 'All ' + L.total + ' snapshot protocols, accounted for' },
+      el('div', { class: 'cats-head' },
+        el('h2', { text: 'All ' + L.total + ' protocols, accounted for' }),
+        el('span', { class: 'sub', text: L.ranked + ' ranked + ' + L.token_recorded + ' token on record + ' + L.excluded + ' excluded = ' + L.total })
+      ),
+      el('div', { class: 'ledger-grid' },
+        el('div', { class: 'ledger-card ledger-ranked' },
+          el('b', { class: 'num', text: String(L.ranked) }),
+          el('span', { text: 'ranked on this board' }),
+          el('span', { class: 'sub', text: L.ranked_watchlist + ' watchlist (at least $' + Math.round(DATA.floor_usd / 1e6) + 'M TVL, no token) + ' + L.ranked_early + ' early radar below that floor, each with a costed farm conclusion.' })
+        ),
+        el('div', { class: 'ledger-card' },
+          el('b', { class: 'num', text: String(L.token_recorded) }),
+          el('span', { text: 'already record a token' }),
+          el('span', { class: 'sub', text: 'Not launch candidates. ' + L.token_with_mcap + ' carry a market cap on record; the ' + L.peer_priced + ' with market cap and TVL both above zero are the ones that price the peer multiples.' })
+        ),
+        el('div', { class: 'ledger-card' },
+          el('b', { class: 'num', text: String(L.excluded) }),
+          el('span', { text: 'pre-token, excluded with a reason' }),
+          el('span', { class: 'sub', text: 'Products of a token that already trades, exchanges, and versioned pools — counted once each, category rule before name rule:' })
+        )
+      ),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'ledger-table' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Excluded bucket' }),
+            el('th', { scope: 'col', text: 'Count' }),
+            el('th', { scope: 'col', text: 'Why it is not a launch' }),
+            el('th', { scope: 'col', text: 'Largest examples' })
+          )),
+          el('tbody', null, L.buckets.map(function (b) {
+            return el('tr', null,
+              el('td', { text: b.label }),
+              el('td', { class: 'num', text: String(b.count) }),
+              el('td', { class: 'sub', text: b.reason }),
+              el('td', { class: 'sub', text: b.examples.join(', ') })
+            );
+          }))
+        )
       )
     );
   }
@@ -324,7 +422,7 @@
         ),
         el('li', null,
           el('b', { text: 'Farm total is the cost of the plan. ' }),
-          'Capital is deployed once and comes back when the position is unwound; gas is the part that is spent. The board\'s farm column shows the total for every row, and the Farm first shortlist below turns a budget into a diversified set of plans, ranked by the low end of the evidence range per farm dollar.'
+          'Capital is deployed once and comes back when the position is unwound; gas is the part that is spent. Every row carries a costed conclusion — the evidence range\'s low end per farm dollar and per active hour, cautious launch size per unit of cost, not proceeds — and the Farm first shortlist below turns a budget into a diversified set of plans, ranked by that low end per farm dollar.'
         )
       )
     );
@@ -570,7 +668,7 @@
     var hideFalling = el('input', { type: 'checkbox', id: 'hide-falling', checked: state.hideFalling ? 'checked' : null, 'aria-label': 'Hide TVL falling 10 percent or more' });
     hideFalling.addEventListener('change', function () { state.hideFalling = hideFalling.checked; writeHash(); render(); });
     var sortSelect = el('select', { id: 'sort-by', 'aria-label': 'Sort the board' },
-      [['implied', 'Implied value'], ['low', 'Low end of range (cautious)'], ['eff', 'Low end per farm dollar'], ['tvl', 'TVL'], ['growth', '7d growth'], ['farm', 'Farm total']]
+      [['implied', 'Implied value'], ['low', 'Low end of range (cautious)'], ['eff', 'Low end per farm dollar'], ['effhour', 'Low end per active hour'], ['tvl', 'TVL'], ['growth', '7d growth'], ['farm', 'Farm total']]
         .map(function (o) { return el('option', { value: o[0], text: o[1], selected: o[0] === state.sort ? 'selected' : null }); })
     );
     sortSelect.addEventListener('change', function () { state.sort = sortSelect.value; state.dir = sortSelect.value === 'farm' ? 1 : -1; render(); });
@@ -616,6 +714,7 @@
       var growthClass = r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg';
       var farm = farmTotals(r);
       var range = evidenceRange(r);
+      var conclusion = farmConclusion(r);
       var badges = riskBadges(r).slice(0, 3);
       var inCompare = state.compare.indexOf(r.slug) >= 0;
       var nameCell = el('div', { class: 'name' },
@@ -646,7 +745,8 @@
         )),
         el('td', null, el('div', { class: 'farm-cell' },
           el('span', { class: 'num', text: '$' + farm.total_usd }),
-          el('span', { class: 'sub', text: '$' + farm.capital_usd + ' capital + $' + farm.gas_usd + ' gas · ' + farm.hold_days + 'd hold' })
+          el('span', { class: 'sub', text: '$' + farm.capital_usd + ' capital returned + $' + farm.gas_usd + ' gas spent · ' + farm.hold_days + 'd hold · ' + fmtMinutes(farm.active_minutes) + ' active' }),
+          el('span', { class: 'sub conclusion', text: 'Conclusion: low end ' + fmtUsd(Math.round(conclusion.lowPerDollar)) + ' per farm $ · ' + fmtUsd(Math.round(conclusion.lowPerHour)) + ' per active hour' })
         )),
         el('td', null, el('div', { class: 'token-cell' },
           el('span', { class: 'status', text: 'no token' }),
@@ -667,7 +767,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The range under each implied value prices the row at the lower and higher of the two peer estimates the model mixes. Farm total is the plan\'s capital plus its gas, with the hold in days. Select a row for its model and farm plan, or Compare to set up to three rows side by side.' }),
+          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The range under each implied value prices the row at the lower and higher of the two peer estimates the model mixes. Farm total is the plan\'s capital (returned on unwind) plus its gas (spent), with the hold and active time; the conclusion under it is the evidence range\'s low end per farm dollar and per active hour — cautious launch size per unit of cost, not proceeds. Select a row for its model, farm plan and full conclusion, or Compare to set up to three rows side by side.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -706,6 +806,7 @@
       { label: 'Peer multiple (live peers)', value: function (r) { return fmtMult(r.peer_multiple) + ' (' + r.peer_live_count + ')'; }, best: function (r) { return r.peer_live_count; } },
       { label: 'Farm total', value: function (r) { var f = farmTotals(r); return '$' + f.total_usd + ' · ' + fmtMinutes(f.active_minutes) + ' · ' + f.hold_days + 'd hold'; }, best: function (r) { return -farmTotals(r).total_usd; } },
       { label: 'Low end per farm dollar', value: function (r) { return fmtUsd(Math.round(cautiousPerDollar(r))); }, best: function (r) { return cautiousPerDollar(r); } },
+      { label: 'Low end per active hour', value: function (r) { return fmtUsd(Math.round(farmConclusion(r).lowPerHour)); }, best: function (r) { return farmConclusion(r).lowPerHour; } },
       { label: 'Cautions', value: function (r) { var b = riskBadges(r); return b.length > 0 ? b.map(function (x) { return x.label; }).join('; ') : 'none'; }, best: function (r) { return -riskBadges(r).length; } }
     ];
     return el('section', { class: 'panel compare', 'aria-label': 'Compare protocols' },
@@ -918,15 +1019,20 @@
         )
       ) : el('p', { class: 'sub', text: 'None of the top 24 live-token protocols by market cap are in this category.' })
     ));
+    var conclusion = farmConclusion(row);
     dialog.appendChild(el('section', { class: 'detail-section' },
-      el('h3', { text: 'Farm plan' }),
+      el('h3', { text: 'Farm plan and conclusion' }),
       el('div', { class: 'equation' },
-        el('div', null, el('span', { text: 'Capital deployed' }), el('b', { class: 'num', text: '$' + farm.capital_usd })),
-        el('div', null, el('span', { text: 'Gas and fees, all steps' }), el('b', { class: 'num', text: '$' + farm.gas_usd })),
+        el('div', null, el('span', { text: 'Capital deployed (returned on unwind)' }), el('b', { class: 'num', text: '$' + farm.capital_usd })),
+        el('div', null, el('span', { text: 'Gas and fees, all steps (spent)' }), el('b', { class: 'num', text: '$' + farm.gas_usd })),
         el('div', null, el('span', { text: 'Total out of pocket' }), el('b', { class: 'num', text: '$' + farm.total_usd })),
         el('div', null, el('span', { text: 'Active time' }), el('b', { class: 'num', text: fmtMinutes(farm.active_minutes) })),
-        el('div', null, el('span', { text: 'Hold' }), el('b', { class: 'num', text: farm.hold_days + ' days' }))
+        el('div', null, el('span', { text: 'Hold' }), el('b', { class: 'num', text: farm.hold_days + ' days' })),
+        el('div', null, el('span', { text: 'Cautious launch size (range low end)' }), el('b', { class: 'num', text: fmtUsd(conclusion.range.low) })),
+        el('div', null, el('span', { text: 'Low end per farm dollar' }), el('b', { class: 'num', text: fmtUsd(Math.round(conclusion.lowPerDollar)) })),
+        el('div', null, el('span', { text: 'Low end per active hour' }), el('b', { class: 'num', text: fmtUsd(Math.round(conclusion.lowPerHour)) }))
       ),
+      el('p', { class: 'sub conclusion-verdict', text: 'Conclusion: ' + conclusion.verdict }),
       el('p', { class: 'sub', text: 'Capital is deployed once, on the main deposit, and comes back when the position is unwound; gas is the part that is spent. The weekly action runs for the whole hold, so a longer hold costs more gas and more active time.' }),
       el('ol', { class: 'steps' }, farm.steps.map(function (s, i) {
         return el('li', null,
@@ -948,6 +1054,7 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
+    shell.appendChild(ledgerSection());
     shell.appendChild(howToRead());
     shell.appendChild(farmFirst());
     shell.appendChild(categorySummary());

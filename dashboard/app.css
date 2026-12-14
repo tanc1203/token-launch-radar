@@ -1,4 +1,4 @@
-/* Token Radar v2 theme. Palette: deep green ink, teal accent, amber for the
+/* Token Radar v5 theme (model radar-2, unchanged). Palette: deep green ink, teal accent, amber for the
    watchlist, warm paper canvas. Two radii, two families, consistent spacing. */
 :root {
   --canvas: #f3f5ef;
@@ -173,6 +173,29 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .detail .equation + .sub { margin-top: var(--step-2); }
 .note { margin-top: var(--step-4); color: var(--muted); font-size: 13px; }
 
+/* Snapshot ledger under the cover: three headline buckets, then every
+   exclusion bucket with its count, reason and largest examples. */
+.ledger {
+  background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-panel);
+  padding: var(--step-4) var(--step-5); margin-bottom: var(--step-5); display: grid; gap: var(--step-3);
+}
+.ledger h2 { font-size: 17px; }
+.ledger-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--step-3); }
+.ledger-card {
+  border: 1px solid var(--border); border-radius: var(--radius-panel);
+  padding: var(--step-3) var(--step-4); display: grid; gap: 2px; align-content: start;
+}
+.ledger-card .num { font-family: var(--font-num); font-size: 26px; font-weight: 600; line-height: 1.1; }
+.ledger-ranked { background: var(--accent-soft); border-color: var(--accent); }
+.ledger-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ledger-table th, .ledger-table td { padding: 6px var(--step-2); border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.ledger-table td.num { font-family: var(--font-num); }
+.ledger tbody tr { cursor: default; }
+
+/* Costed farm conclusion: on the board row and as the detail verdict. */
+.farm-cell .conclusion { color: var(--accent); font-weight: 600; }
+.conclusion-verdict { color: var(--ink); border-left: 3px solid var(--accent); padding-left: var(--step-3); }
+
 /* How to read this board: three numbered steps, on the page, in plain words. */
 .howto { padding: var(--step-4) 0 var(--step-5); }
 .howto h2 { font-size: 17px; padding-bottom: var(--step-2); }
@@ -261,6 +284,8 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
   .farm-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plan-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .planner, .compare { padding: var(--step-4); }
+  .ledger { padding: var(--step-4); }
+  .ledger-grid { grid-template-columns: 1fr; }
   .chart-row { grid-template-columns: 28px minmax(0, 1fr) 90px; }
   .chart-bar { display: none; }
   .field input { min-width: 0; width: 100%; }
